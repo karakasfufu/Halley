@@ -1,0 +1,280 @@
+package com.halley.mobile
+
+import java.time.LocalDate
+import java.time.temporal.ChronoUnit
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.sqrt
+
+data class TechnicalSnapshot(
+    val ticker: String,
+    val asOf: String,
+    val lastPrice: Double,
+    val trend: String,
+    val sma20: Double?,
+    val sma50: Double?,
+    val sma200: Double?,
+    val ema20: Double?,
+    val ema50: Double?,
+    val ema200: Double?,
+    val rsi14: Double?,
+    val macd: Double?,
+    val macdSignal: Double?,
+    val macdHistogram: Double?,
+    val atr14: Double?,
+    val atrPercent: Double?,
+    val adx14: Double?,
+    val plusDi: Double?,
+    val minusDi: Double?,
+    val bollingerLower: Double?,
+    val bollingerMiddle: Double?,
+    val bollingerUpper: Double?,
+    val bollingerWidthPercent: Double?,
+    val volumeRatio: Double?,
+    val support20: Double?,
+    val resistance20: Double?,
+    val support60: Double?,
+    val resistance60: Double?,
+    val relativeStrength20: Double?,
+    val relativeStrength60: Double?,
+    val performance1d: Double?,
+    val performance5d: Double?,
+    val performance20d: Double?,
+    val dataWarnings: List<String>,
+    val criticalDataIssue: Boolean
+)
+
+object TechnicalAnalysis {
+    private fun sma(values: List<Double>, period: Int): Double? =
+        if (values.size < period) null else values.takeLast(period).average()
+
+    private fun ema(values: List<Double>, period: Int): Double? {
+        if (values.size < period) return null
+        val alpha = 2.0 / (period + 1.0)
+        var value = values.take(period).average()
+        for (i in period until values.size) {
+            value = values[i] * alpha + value * (1.0 - alpha)
+        }
+        return value
+    }
+
+    fun rsi(values: List<Double>, period: Int = 14): Double? {
+        if (values.size <= period) return null
+        val gains = (1 until values.size).map { max(values[it] - values[it - 1], 0.0) }
+        val losses = (1 until values.size).map { max(values[it - 1] - values[it], 0.0) }
+        var avgGain = gains.take(period).average()
+        var avgLoss = losses.take(period).average()
+        for (i in period until gains.size) {
+            avgGain = (avgGain * (period - 1) + gains[i]) / period
+            avgLoss = (avgLoss * (period - 1) + losses[i]) / period
+        }
+        if (avgLoss == 0.0) return if (avgGain > 0.0) 100.0 else 50.0
+        return 100.0 - 100.0 / (1.0 + avgGain / avgLoss)
+    }
+
+    private fun macd(values: List<Double>): Triple<Double, Double, Double>? {
+        if (values.size < 35) return null
+        val fast = mutableListOf<Double>()
+        val slow = mutableListOf<Double>()
+        var f = values.first()
+        var s = values.first()
+        val kFast = 2.0 / 13.0
+        val kSlow = 2.0 / 27.0
+        values.forEachIndexed { index, value ->
+            if (index > 0) {
+                f = value * kFast + f * (1.0 - kFast)
+                s = value * kSlow + s * (1.0 - kSlow)
+            }
+            fast += f
+            slow += s
+        }
+        val line = fast.indices.map { fast[it] - slow[it] }
+        val signal = ema(line, 9) ?: return null
+        val lineNow = line.last()
+        return Triple(lineNow, signal, lineNow - signal)
+    }
+
+    private fun trueRanges(bars: List<DailyBar>): List<Double> =
+        (1 until bars.size).map { i ->
+            val previousClose = bars[i - 1].close
+            val high = bars[i].high ?: bars[i].close
+            val low = bars[i].low ?: bars[i].close
+            max(high - low, max(abs(high - previousClose), abs(low - previousClose)))
+        }
+
+    fun atr(bars: List<DailyBar>, period: Int = 14): Double? {
+        val ranges = trueRanges(bars)
+        if (ranges.size < period) return null
+        var value = ranges.take(period).average()
+        for (i in period until ranges.size) {
+            value = (value * (period - 1) + ranges[i]) / period
+        }
+        return value
+    }
+
+    private fun adx(bars: List<DailyBar>, period: Int = 14): Triple<Double, Double, Double>? {
+        if (bars.size < 2 * period + 1) return null
+        val tr = mutableListOf<Double>()
+        val plus = mutableListOf<Double>()
+        val minus = mutableListOf<Double>()
+        for (i in 1 until bars.size) {
+            val current = bars[i]
+            val previous = bars[i - 1]
+            val high = current.high ?: current.close
+            val low = current.low ?: current.close
+            val previousHigh = previous.high ?: previous.close
+            val previousLow = previous.low ?: previous.close
+            val up = high - previousHigh
+            val down = previousLow - low
+            plus += if (up > down && up > 0.0) up else 0.0
+            minus += if (down > up && down > 0.0) down else 0.0
+            tr += max(high - low, max(abs(high - previous.close), abs(low - previous.close)))
+        }
+        var smoothTr = tr.take(period).sum()
+        var smoothPlus = plus.take(period).sum()
+        var smoothMinus = minus.take(period).sum()
+        val dx = mutableListOf<Double>()
+        var plusDi = 0.0
+        var minusDi = 0.0
+        for (i in period - 1 until tr.size) {
+            if (i >= period) {
+                smoothTr = smoothTr - smoothTr / period + tr[i]
+                smoothPlus = smoothPlus - smoothPlus / period + plus[i]
+                smoothMinus = smoothMinus - smoothMinus / period + minus[i]
+            }
+            plusDi = if (smoothTr > 0.0) 100.0 * smoothPlus / smoothTr else 0.0
+            minusDi = if (smoothTr > 0.0) 100.0 * smoothMinus / smoothTr else 0.0
+            val denominator = plusDi + minusDi
+            dx += if (denominator > 0.0) 100.0 * abs(plusDi - minusDi) / denominator else 0.0
+        }
+        if (dx.size < period) return null
+        var adx = dx.take(period).average()
+        for (i in period until dx.size) adx = (adx * (period - 1) + dx[i]) / period
+        return Triple(adx, plusDi, minusDi)
+    }
+
+    private fun bollinger(values: List<Double>, period: Int = 20): List<Double>? {
+        if (values.size < period) return null
+        val window = values.takeLast(period)
+        val middle = window.average()
+        if (middle == 0.0) return null
+        val deviation = sqrt(window.sumOf { (it - middle) * (it - middle) } / period)
+        return listOf(middle - 2.0 * deviation, middle, middle + 2.0 * deviation,
+            4.0 * deviation / middle * 100.0)
+    }
+
+    private fun relativeStrength(
+        bars: List<DailyBar>,
+        benchmark: List<DailyBar>?,
+        days: Int
+    ): Double? {
+        if (benchmark == null || bars.size <= days) return null
+        val byDate = benchmark.associate { it.date to it.close }
+        val start = bars[bars.size - days - 1]
+        val end = bars.last()
+        val benchmarkStart = byDate[start.date] ?: return null
+        val benchmarkEnd = byDate[end.date] ?: return null
+        if (benchmarkStart <= 0.0 || start.close <= 0.0) return null
+        return ((end.close / start.close) / (benchmarkEnd / benchmarkStart) - 1.0) * 100.0
+    }
+
+    private fun pct(current: Double, previous: Double?): Double? =
+        if (previous == null || previous == 0.0) null else (current / previous - 1.0) * 100.0
+
+    fun analyze(
+        ticker: String,
+        inputBars: List<DailyBar>,
+        benchmark: List<DailyBar>? = null,
+        today: LocalDate = LocalDate.now()
+    ): TechnicalSnapshot? {
+        val bars = inputBars.filter { it.close.isFinite() && it.close > 0.0 }.sortedBy { it.date }
+        if (bars.size < 30) return null
+
+        val closes = bars.map { it.close }
+        val last = closes.last()
+        val sma20 = sma(closes, 20)
+        val sma50 = sma(closes, 50)
+        val sma200 = sma(closes, 200)
+        val ema20 = ema(closes, 20)
+        val ema50 = ema(closes, 50)
+        val ema200 = ema(closes, 200)
+        val macd = macd(closes)
+        val atr = atr(bars)
+        val adx = adx(bars)
+        val bb = bollinger(closes)
+        val volumes = bars.map { it.volume.toDouble() }
+        val previous20 = bars.takeLast(21).dropLast(1)
+        val recent20 = bars.takeLast(20)
+        val previous60 = bars.takeLast(61).dropLast(1)
+        val recentDate = LocalDate.parse(bars.last().date)
+        val weekdayGap = (1..ChronoUnit.DAYS.between(recentDate, today).coerceAtLeast(0))
+            .count { recentDate.plusDays(it).dayOfWeek.value <= 5 }
+        val warnings = mutableListOf<String>()
+        var critical = false
+
+        if (weekdayGap > 3) {
+            warnings += "Fiyat verisi güncel değil: son fiyat ${bars.last().date} ($weekdayGap hafta içi günü önce)"
+            critical = weekdayGap > 6
+        }
+
+        bars.takeLast(61).zipWithNext().forEach { (previous, current) ->
+            val gap = ChronoUnit.DAYS.between(LocalDate.parse(previous.date), LocalDate.parse(current.date))
+            if (gap > 10) warnings += "Fiyat serisinde $gap günlük boşluk: işlem durması veya veri eksiği olabilir"
+        }
+
+        bars.takeLast(252).zipWithNext().forEach { (previous, current) ->
+            if (previous.close > 0.0) {
+                val change = current.close / previous.close - 1.0
+                if (abs(change) > 0.105) {
+                    warnings += "${current.date} tarihinde günlük fiyat değişimi %${"%.1f".format(change * 100.0)}: bölünme veya veri hatası kontrol edilmeli"
+                    if (bars.indexOf(current) >= bars.size - 60) critical = true
+                }
+            }
+        }
+        if (bars.last().open == null || bars.last().high == null || bars.last().low == null) {
+            warnings += "Son günün açılış/yüksek/düşük verisi eksik"
+        }
+        if (recent20.count { it.volume == 0L } >= 3) {
+            warnings += "Son 20 günde en az 3 gün hacim verisi sıfır"
+        }
+
+        val trend = when {
+            sma50 != null && sma200 != null && last > sma50 && sma50 > sma200 -> "Yükseliş"
+            sma50 != null && sma200 != null && last < sma50 && sma50 < sma200 -> "Düşüş"
+            sma50 != null && sma200 == null && last > sma50 && (sma20 ?: 0.0) > sma50 -> "Yükseliş"
+            sma50 != null && sma200 == null && last < sma50 && (sma20 ?: 0.0) < sma50 -> "Düşüş"
+            else -> "Yatay / kararsız"
+        }
+        val averageRecentVolume = recent20.map { it.volume.toDouble() }.average()
+        val averagePriorVolume = previous20.map { it.volume.toDouble() }.average()
+        val volumeRatio = if (averagePriorVolume > 0.0) averageRecentVolume / averagePriorVolume else null
+
+        return TechnicalSnapshot(
+            ticker = ticker,
+            asOf = bars.last().date,
+            lastPrice = last,
+            trend = trend,
+            sma20 = sma20, sma50 = sma50, sma200 = sma200,
+            ema20 = ema20, ema50 = ema50, ema200 = ema200,
+            rsi14 = rsi(closes),
+            macd = macd?.first, macdSignal = macd?.second, macdHistogram = macd?.third,
+            atr14 = atr, atrPercent = atr?.let { it / last * 100.0 },
+            adx14 = adx?.first, plusDi = adx?.second, minusDi = adx?.third,
+            bollingerLower = bb?.get(0), bollingerMiddle = bb?.get(1),
+            bollingerUpper = bb?.get(2), bollingerWidthPercent = bb?.get(3),
+            volumeRatio = volumeRatio,
+            support20 = recent20.minOfOrNull { it.low ?: it.close },
+            resistance20 = recent20.maxOfOrNull { it.high ?: it.close },
+            support60 = bars.takeLast(60).minOfOrNull { it.low ?: it.close },
+            resistance60 = bars.takeLast(60).maxOfOrNull { it.high ?: it.close },
+            relativeStrength20 = relativeStrength(bars, benchmark, 20),
+            relativeStrength60 = relativeStrength(bars, benchmark, 60),
+            performance1d = pct(last, closes.getOrNull(closes.lastIndex - 1)),
+            performance5d = pct(last, closes.getOrNull(closes.lastIndex - 5)),
+            performance20d = pct(last, closes.getOrNull(closes.lastIndex - 20)),
+            dataWarnings = warnings.distinct(),
+            criticalDataIssue = critical
+        )
+    }
+}
