@@ -36,7 +36,20 @@ data class TechnicalSnapshotEntity(
     val adx14: Double?,
     val criticalDataIssue: Boolean,
     val dataWarnings: String,
-    val calculatedAtMillis: Long
+    val calculatedAtMillis: Long,
+    val bollingerSqueeze: Boolean,
+    val obvTrend: String?,
+    val turnoverTl: Double?,
+    val high52Week: Double?,
+    val low52Week: Double?,
+    val priorSupport20: Double?,
+    val priorSupport60: Double?,
+    val swingLow: Double?,
+    val relativeStrength20: Double?,
+    val relativeStrength60: Double?,
+    val volumeRatio: Double?,
+    val lockedLastDay: Boolean,
+    val notes: String
 )
 
 @Dao
@@ -65,7 +78,7 @@ interface TechnicalSnapshotDao {
 
 @Database(
     entities = [DailyPriceEntity::class, TechnicalSnapshotEntity::class],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class HalleyDatabase : RoomDatabase() {
@@ -94,6 +107,23 @@ abstract class HalleyDatabase : RoomDatabase() {
                 )
             }
         }
+        private val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE technical_snapshots ADD COLUMN bollingerSqueeze INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE technical_snapshots ADD COLUMN obvTrend TEXT")
+                db.execSQL("ALTER TABLE technical_snapshots ADD COLUMN turnoverTl REAL")
+                db.execSQL("ALTER TABLE technical_snapshots ADD COLUMN high52Week REAL")
+                db.execSQL("ALTER TABLE technical_snapshots ADD COLUMN low52Week REAL")
+                db.execSQL("ALTER TABLE technical_snapshots ADD COLUMN priorSupport20 REAL")
+                db.execSQL("ALTER TABLE technical_snapshots ADD COLUMN priorSupport60 REAL")
+                db.execSQL("ALTER TABLE technical_snapshots ADD COLUMN swingLow REAL")
+                db.execSQL("ALTER TABLE technical_snapshots ADD COLUMN relativeStrength20 REAL")
+                db.execSQL("ALTER TABLE technical_snapshots ADD COLUMN relativeStrength60 REAL")
+                db.execSQL("ALTER TABLE technical_snapshots ADD COLUMN volumeRatio REAL")
+                db.execSQL("ALTER TABLE technical_snapshots ADD COLUMN lockedLastDay INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE technical_snapshots ADD COLUMN notes TEXT NOT NULL DEFAULT ''")
+            }
+        }
 
         fun get(context: Context): HalleyDatabase =
             INSTANCE ?: synchronized(this) {
@@ -101,7 +131,7 @@ abstract class HalleyDatabase : RoomDatabase() {
                     context.applicationContext,
                     HalleyDatabase::class.java,
                     "halley_mobile.db"
-                ).addMigrations(MIGRATION_1_2).build().also { INSTANCE = it }
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3).build().also { INSTANCE = it }
             }
     }
 }
@@ -123,5 +153,18 @@ fun TechnicalSnapshot.toEntity(calculatedAtMillis: Long): TechnicalSnapshotEntit
         adx14 = adx14,
         criticalDataIssue = criticalDataIssue,
         dataWarnings = dataWarnings.joinToString(" | "),
-        calculatedAtMillis = calculatedAtMillis
+        calculatedAtMillis = calculatedAtMillis,
+        bollingerSqueeze = bollingerSqueeze,
+        obvTrend = obvTrend,
+        turnoverTl = turnoverTl,
+        high52Week = high52Week,
+        low52Week = low52Week,
+        priorSupport20 = priorSupport20,
+        priorSupport60 = priorSupport60,
+        swingLow = swingLow,
+        relativeStrength20 = relativeStrength20,
+        relativeStrength60 = relativeStrength60,
+        volumeRatio = volumeRatio,
+        lockedLastDay = lockedLastDay,
+        notes = notes.joinToString(" | ")
     )
