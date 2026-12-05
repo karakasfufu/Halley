@@ -80,7 +80,22 @@ private fun DashboardScreen() {
                 status = "Yahoo yanıt verdi ancak fiyat verisi bulunamadı"
             }
         } catch (e: Exception) {
-            status = "Veri bağlantısı beklemede: ${e.message ?: "bilinmeyen hata"}"
+            try {
+                val cachedRows = HalleyDatabase.get(context).dailyPriceDao().latest("THYAO", 260)
+                val cachedBars = cachedRows.asReversed().map { row ->
+                    DailyBar(row.date, row.open, row.high, row.low, row.close, row.volume)
+                }
+                val cachedLast = cachedBars.lastOrNull()
+                if (cachedLast != null) {
+                    analysis = TechnicalAnalysis.analyze("THYAO", cachedBars, today = LocalDate.now())
+                    latest = "THYAO önbellek kapanışı: ${String.format(Locale.US, "%.2f", cachedLast.close)} TL · ${cachedLast.date}"
+                    status = "İnternet bağlantısı yok · yerel veri kullanılıyor"
+                } else {
+                    status = "Veri bağlantısı beklemede: ${e.message ?: "bilinmeyen hata"}"
+                }
+            } catch (_: Exception) {
+                status = "Veri bağlantısı beklemede: ${e.message ?: "bilinmeyen hata"}"
+            }
         }
     }
 
