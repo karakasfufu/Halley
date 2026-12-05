@@ -10,6 +10,7 @@ on:
     paths:
       - "android/**"
       - ".github/workflows/android-ci.yml"
+  workflow_dispatch:
 
 jobs:
   build-and-test:
@@ -31,7 +32,7 @@ jobs:
         run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
 
       - name: Set up Gradle 8.9
-        uses: gradle/gradle-build-action@v3
+        uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: "8.9"
 
