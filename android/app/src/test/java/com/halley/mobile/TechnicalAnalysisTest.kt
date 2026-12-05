@@ -55,11 +55,42 @@ class TechnicalAnalysisTest {
         assertNotNull(result.low52Week)
         assertNotNull(result.priorSupport20)
         assertNotNull(result.priorSupport60)
-        assertNotNull(result.swingLow)
+        assertNull(result.swingLow) // The monotonically rising fixture has no confirmed local pivot low.
         assertNotNull(result.turnoverTl)
         assertEquals("artıyor", result.obvTrend)
         assertEquals(100.0 + 259 * 0.35 + kotlin.math.sin(259 / 5.0), result.lastPrice, 0.000001)
         assertTrue(result.performance20d != null)
+    }
+
+    @Test
+    fun coreIndicatorsMatchPythonTechnicalReferenceFixture() {
+        val result = TechnicalAnalysis.analyze("TEST", risingBars(260),
+            today = LocalDate.parse("2025-09-17"))!!
+        assertEquals(100.0, result.rsi14!!, 0.000001)
+        assertEquals(2.741003958515563, result.macd!!, 0.000001)
+        assertEquals(2.562994848563233, result.macdSignal!!, 0.000001)
+        assertEquals(0.1780091099523302, result.macdHistogram!!, 0.000001)
+        assertEquals(2.0, result.atr14!!, 0.000001)
+        assertEquals(100.0, result.adx14!!, 0.000001)
+        assertEquals(20.801051562830278, result.plusDi!!, 0.000001)
+        assertEquals(0.0, result.minusDi!!, 0.000001)
+        assertEquals(187.5500738152914, result.ema20!!, 0.000001)
+        assertEquals(5.838777138802837, result.bollingerWidthPercent!!, 0.000001)
+        assertEquals(1.0100441944556047, result.volumeRatio!!, 0.000001)
+        assertEquals(23387491.928590894, result.turnoverTl!!, 0.000001)
+        assertEquals(192.64934199708128, result.high52Week!!, 0.000001)
+        assertEquals(102.79957360304151, result.low52Week!!, 0.000001)
+        assertEquals(182.02423633070052, result.priorSupport20!!, 0.000001)
+    }
+
+    @Test
+    fun swingLowFindsMostRecentConfirmedPivot() {
+        val bars = risingBars(40).toMutableList()
+        val pivot = bars[35]
+        bars[35] = pivot.copy(low = pivot.close - 5.0)
+        val result = TechnicalAnalysis.analyze("PIVOT", bars,
+            today = LocalDate.parse(bars.last().date))!!
+        assertEquals(pivot.close - 5.0, result.swingLow!!, 0.000001)
     }
 
     @Test
