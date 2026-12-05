@@ -90,7 +90,10 @@ object TechnicalAnalysis {
             slow += s
         }
         val line = fast.indices.map { fast[it] - slow[it] }
-        val signal = ema(line, 9) ?: return null
+        if (line.size < 9) return null
+        val signalAlpha = 2.0 / 10.0
+        var signal = line.first()
+        for (i in 1 until line.size) signal = line[i] * signalAlpha + signal * (1.0 - signalAlpha)
         val lineNow = line.last()
         return Triple(lineNow, signal, lineNow - signal)
     }
@@ -208,8 +211,12 @@ object TechnicalAnalysis {
         val recent20 = bars.takeLast(20)
         val previous60 = bars.takeLast(61).dropLast(1)
         val recentDate = LocalDate.parse(bars.last().date)
-        val weekdayGap = (1..ChronoUnit.DAYS.between(recentDate, today).coerceAtLeast(0))
-            .count { recentDate.plusDays(it).dayOfWeek.value <= 5 }
+        var weekdayGap = 0
+        var dayCursor = recentDate
+        while (dayCursor.isBefore(today)) {
+            dayCursor = dayCursor.plusDays(1)
+            if (dayCursor.dayOfWeek.value <= 5) weekdayGap++
+        }
         val warnings = mutableListOf<String>()
         var critical = false
 
@@ -246,8 +253,10 @@ object TechnicalAnalysis {
             sma50 != null && sma200 == null && last < sma50 && (sma20 ?: 0.0) < sma50 -> "Düşüş"
             else -> "Yatay / kararsız"
         }
-        val averageRecentVolume = recent20.map { it.volume.toDouble() }.average()
-        val averagePriorVolume = previous20.map { it.volume.toDouble() }.average()
+        val lastFiveVolumes = bars.takeLast(5).map { it.volume.toDouble() }
+        val priorTwentyVolumes = bars.takeLast(25).dropLast(5).map { it.volume.toDouble() }
+        val averageRecentVolume = if (lastFiveVolumes.size == 5) lastFiveVolumes.average() else 0.0
+        val averagePriorVolume = if (priorTwentyVolumes.size == 20) priorTwentyVolumes.average() else 0.0
         val volumeRatio = if (averagePriorVolume > 0.0) averageRecentVolume / averagePriorVolume else null
 
         return TechnicalSnapshot(
