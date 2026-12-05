@@ -155,6 +155,21 @@ private fun DashboardScreen() {
                             IndicatorRow("SMA 20", snapshot.sma20)
                             IndicatorRow("SMA 50", snapshot.sma50)
                             IndicatorRow("SMA 200", snapshot.sma200)
+                            IndicatorRow("52 hafta zirve", snapshot.high52Week)
+                            IndicatorRow("52 hafta dip", snapshot.low52Week)
+                            IndicatorRow("Önceki destek 20g", snapshot.priorSupport20)
+                            IndicatorRow("Önceki destek 60g", snapshot.priorSupport60)
+                            IndicatorRow("Salınım dibi", snapshot.swingLow)
+                            IndicatorRow("Göreceli güç 20g %", snapshot.relativeStrength20)
+                            IndicatorRow("İşlem hacmi (TL)", snapshot.turnoverTl)
+                            Text("OBV: ${snapshot.obvTrend ?: "ölçülemedi"} · Bollinger sıkışması: ${if (snapshot.bollingerSqueeze) "var" else "yok"}",
+                                color = Color(0xFF9AA8BC), fontSize = 11.sp)
+                            if (snapshot.lockedLastDay) {
+                                Text("Son mum kilitli: fiyat aralığı yok.", color = Color(0xFFFFC078), fontSize = 11.sp)
+                            }
+                            snapshot.notes.take(3).forEach {
+                                Text("• $it", color = Color(0xFF9AA8BC), fontSize = 11.sp)
+                            }
                             if (snapshot.dataWarnings.isNotEmpty()) {
                                 Spacer(Modifier.height(2.dp))
                                 snapshot.dataWarnings.take(3).forEach {
