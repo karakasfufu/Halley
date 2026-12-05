@@ -12,9 +12,11 @@ This directory contains the first native Android implementation scaffold for the
 The first milestone includes:
 - Kotlin + Jetpack Compose dark dashboard.
 - Yahoo Finance daily chart adapter for BIST `.IS` symbols.
-- Room/SQLite local OHLCV storage.
-- A network-constrained daily WorkManager scan.
-- Initial sample universe: THYAO, ASELS, TUPRS, GARAN, AKBNK.
+- Room/SQLite local OHLCV and technical-snapshot storage.
+- Kotlin ports of SMA, EMA, Wilder RSI, MACD, ATR, ADX, Bollinger Bands, volume ratio, support/resistance, relative strength and basic data-quality checks.
+- A network-constrained daily WorkManager scan that stores sample-universe analysis snapshots.
+- Initial sample universe: THYAO, ASELS, TUPRS, GARAN, AKBNK, plus XU100 when Yahoo returns it.
+- Initial JUnit tests for RSI behavior, minimum history and indicator availability.
 
 ## Current limitations
 
