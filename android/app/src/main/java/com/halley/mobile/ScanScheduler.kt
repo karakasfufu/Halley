@@ -4,7 +4,9 @@ import android.content.Context
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
@@ -16,15 +18,17 @@ class DailyScanWorker(
 ) : CoroutineWorker(appContext, params) {
     override suspend fun doWork(): Result {
         return try {
-            // Initial milestone: validate the data path with a small liquid-stock sample.
-            // Full-universe scan and Room persistence are added in the next implementation step.
             val client = YahooFinanceClient()
-            val sample = listOf("THYAO", "ASELS", "TUPRS")
-            sample.forEach { ticker ->
+            val dao = HalleyDatabase.get(applicationContext).dailyPriceDao()
+            val sample = listOf("THYAO", "ASELS", "TUPRS", "GARAN", "AKBNK")
+            var totalRows = 0
+            for (ticker in sample) {
                 val bars = client.dailyBars(ticker)
-                if (bars.isEmpty()) return Result.retry()
+                if (bars.isEmpty()) continue
+                dao.upsertAll(bars.toEntities(ticker, System.currentTimeMillis()))
+                totalRows += bars.size
             }
-            Result.success()
+            if (totalRows == 0) Result.retry() else Result.success()
         } catch (_: Exception) {
             Result.retry()
         }
@@ -33,18 +37,26 @@ class DailyScanWorker(
 
 object ScanScheduler {
     private const val UNIQUE_WORK = "halley_daily_market_scan"
+    private const val INITIAL_WORK = "halley_initial_market_scan"
 
     fun schedule(context: Context) {
         val constraints = Constraints.Builder()
             .setRequiredNetworkType(NetworkType.CONNECTED)
             .build()
-        val request = PeriodicWorkRequestBuilder<DailyScanWorker>(24, TimeUnit.HOURS)
+
+        val periodic = PeriodicWorkRequestBuilder<DailyScanWorker>(24, TimeUnit.HOURS)
             .setConstraints(constraints)
             .build()
-        WorkManager.getInstance(context).enqueueUniquePeriodicWork(
+        val manager = WorkManager.getInstance(context)
+        manager.enqueueUniquePeriodicWork(
             UNIQUE_WORK,
             ExistingPeriodicWorkPolicy.UPDATE,
-            request
+            periodic
         )
+
+        val initial = OneTimeWorkRequestBuilder<DailyScanWorker>()
+            .setConstraints(constraints)
+            .build()
+        manager.enqueueUniqueWork(INITIAL_WORK, ExistingWorkPolicy.KEEP, initial)
     }
 }
