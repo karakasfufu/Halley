@@ -19,9 +19,9 @@ The first milestone includes:
 ## Current limitations
 
 - This is an early scaffold, not a release APK.
-- No Android build or device test has been run in this environment yet.
-- The scanner currently downloads a small sample universe; the full BIST/KAP universe is not ported.
-- The full Halley technical-analysis, HMM/regime, relative-strength, news, scoring, risk, backtest and journal engines are not ported yet.
+- No Android build or device test has been run in this environment yet; JUnit tests are committed but not executed.
+- The scanner currently downloads a small sample universe; the full BIST/KAP universe is not ported. The XU100 benchmark is optional and relative-strength values remain unavailable when its data is missing.
+- Technical indicators and basic relative-strength calculations have an initial Kotlin port. HMM/regime detection, news ingestion/scoring, trade-plan risk engine, backtest and journal engines are not ported yet. Indicator parity still needs automated comparison against Python fixtures.
 - Continuous foreground watch mode and notification UX are not implemented yet. Android may restrict indefinite background execution; the app must not promise uninterrupted 24/7 work.
 - Yahoo Finance's chart endpoint is unofficial and can change, rate-limit, delay or deny access. Validate data freshness and source health before using any analysis output.
 - The app does not submit broker orders.
