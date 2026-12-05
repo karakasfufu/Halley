@@ -10,6 +10,7 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import java.time.LocalDate
 import java.util.concurrent.TimeUnit
 
 class DailyScanWorker(
@@ -19,15 +20,39 @@ class DailyScanWorker(
     override suspend fun doWork(): Result {
         return try {
             val client = YahooFinanceClient()
-            val dao = HalleyDatabase.get(applicationContext).dailyPriceDao()
+            val database = HalleyDatabase.get(applicationContext)
+            val priceDao = database.dailyPriceDao()
+            val snapshotDao = database.technicalSnapshotDao()
             val sample = listOf("THYAO", "ASELS", "TUPRS", "GARAN", "AKBNK")
-            var totalRows = 0
+            val fetchedAt = System.currentTimeMillis()
+
+            val benchmark = try {
+                client.dailyBars("XU100")
+            } catch (_: Exception) {
+                emptyList()
+            }
+            if (benchmark.isNotEmpty()) {
+                priceDao.upsertAll(benchmark.toEntities("XU100", fetchedAt))
+            }
+
+            var totalRows = benchmark.size
+            val snapshots = mutableListOf<TechnicalSnapshotEntity>()
             for (ticker in sample) {
                 val bars = client.dailyBars(ticker)
                 if (bars.isEmpty()) continue
-                dao.upsertAll(bars.toEntities(ticker, System.currentTimeMillis()))
+                priceDao.upsertAll(bars.toEntities(ticker, fetchedAt))
                 totalRows += bars.size
+
+                val analysis = TechnicalAnalysis.analyze(
+                    ticker = ticker,
+                    inputBars = bars,
+                    benchmark = benchmark.takeIf { it.isNotEmpty() },
+                    today = LocalDate.now()
+                )
+                if (analysis != null) snapshots += analysis.toEntity(fetchedAt)
             }
+            if (snapshots.isNotEmpty()) snapshotDao.upsertAll(snapshots)
+
             if (totalRows == 0) Result.retry() else Result.success()
         } catch (_: Exception) {
             Result.retry()
