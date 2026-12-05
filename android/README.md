@@ -24,7 +24,7 @@ This directory contains the first native Android implementation scaffold for the
 ## Current limitations
 
 - This is an early scaffold, not a release APK.
-- The Android build and unit tests have not yet been executed in this development environment. A GitHub Actions workflow now runs unit tests and assembles a debug APK on branch pushes, pull requests, or manual dispatch; a successful run is still required before treating the project as build-verified.
+- The first GitHub Actions attempt stopped during Android SDK setup because the setup action requested the removed legacy `tools` package; it did not reach Gradle or compile the app. The workflow was corrected to install `platform-tools` only, then SDK 35. A new successful run is still required before treating the project as build-verified.
 - The scanner currently downloads a small sample universe; the full BIST/KAP universe is not ported. The XU100 benchmark is optional and relative-strength values remain unavailable when its data is missing.
 - HMM/regime detection, news ingestion/scoring, trade-plan risk engine, backtest and journal engines are not ported yet.
 - Python uses the BIST trading calendar for stale-data checks; the current Android check counts weekdays and does not yet account for exchange holidays. Exact Python/Kotlin parity is therefore not yet certified.
