@@ -3,7 +3,6 @@ package com.halley.mobile
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -32,6 +31,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import java.time.LocalDate
+import java.util.Locale
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -58,14 +59,23 @@ private fun HalleyTheme(content: @Composable () -> Unit) {
 private fun DashboardScreen() {
     var status by remember { mutableStateOf("Henüz veri alınmadı") }
     var latest by remember { mutableStateOf("Günlük tarama planlandı") }
+    var analysis by remember { mutableStateOf<TechnicalSnapshot?>(null) }
 
+    val context = androidx.compose.ui.platform.LocalContext.current
     LaunchedEffect(Unit) {
         try {
             val bars = YahooFinanceClient().dailyBars("THYAO")
             val last = bars.lastOrNull()
             if (last != null) {
-                latest = "THYAO kapanış: ${"%.2f".format(last.close)} TL  ·  ${last.date}"
-                status = "Yahoo bağlantısı başarılı · ${bars.size} günlük mum"
+                val dao = HalleyDatabase.get(context).dailyPriceDao()
+                dao.upsertAll(bars.toEntities("THYAO", System.currentTimeMillis()))
+                analysis = TechnicalAnalysis.analyze("THYAO", bars, today = LocalDate.now())
+                latest = "THYAO kapanış: ${String.format(Locale.US, "%.2f", last.close)} TL · ${last.date}"
+                status = if (analysis?.criticalDataIssue == true) {
+                    "Veri uyarısı: yeni işlem planı oluşturulamaz"
+                } else {
+                    "Yahoo bağlantısı başarılı · ${bars.size} günlük mum"
+                }
             } else {
                 status = "Yahoo yanıt verdi ancak fiyat verisi bulunamadı"
             }
@@ -101,8 +111,46 @@ private fun DashboardScreen() {
             }
             item {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                    MetricCard("PİYASA", "BIST 100", "Veri bekleniyor", Modifier.weight(1f))
+                    MetricCard("PİYASA", "BIST 100", "Endeks bağlantısı sırada", Modifier.weight(1f))
                     MetricCard("TARAMA", "Günlük", "WorkManager", Modifier.weight(1f))
+                }
+            }
+            item {
+                Text("THYAO TEKNİK GÖRÜNÜM", color = Color(0xFF9AA8BC), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            }
+            item {
+                val snapshot = analysis
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFF141E2E)),
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        if (snapshot == null) {
+                            Text("Teknik analiz için yeterli veri bekleniyor", color = Color.White)
+                        } else {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("Trend", color = Color(0xFF9AA8BC))
+                                Text(snapshot.trend, color = Color(0xFF7DD3A7), fontWeight = FontWeight.Bold)
+                            }
+                            IndicatorRow("RSI (14)", snapshot.rsi14)
+                            IndicatorRow("MACD histogram", snapshot.macdHistogram)
+                            IndicatorRow("ATR (14)", snapshot.atr14)
+                            IndicatorRow("ADX (14)", snapshot.adx14)
+                            IndicatorRow("SMA 20", snapshot.sma20)
+                            IndicatorRow("SMA 50", snapshot.sma50)
+                            IndicatorRow("SMA 200", snapshot.sma200)
+                            if (snapshot.dataWarnings.isNotEmpty()) {
+                                Spacer(Modifier.height(2.dp))
+                                snapshot.dataWarnings.take(3).forEach {
+                                    Text("• $it", color = Color(0xFFFFC078), fontSize = 11.sp)
+                                }
+                            }
+                            if (snapshot.criticalDataIssue) {
+                                Text("Kritik veri sorunu: işlem planı engellendi.", color = Color(0xFFFF8A80), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
                 }
             }
             item {
@@ -116,7 +164,8 @@ private fun DashboardScreen() {
                 ) {
                     Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.SpaceBetween) {
                         Text(ticker, color = Color.White, fontWeight = FontWeight.Bold)
-                        Text("Analiz kuyruğunda", color = Color(0xFF9AA8BC), fontSize = 12.sp)
+                        Text(if (ticker == "THYAO" && analysis != null) "Analiz edildi" else "Tarama kuyruğunda",
+                            color = Color(0xFF9AA8BC), fontSize = 12.sp)
                     }
                 }
             }
@@ -127,6 +176,15 @@ private fun DashboardScreen() {
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun IndicatorRow(label: String, value: Double?) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(label, color = Color(0xFF9AA8BC), fontSize = 13.sp)
+        Text(value?.let { String.format(Locale.US, "%.2f", it) } ?: "Yetersiz veri",
+            color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
     }
 }
 
