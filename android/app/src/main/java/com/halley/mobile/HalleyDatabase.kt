@@ -2,6 +2,7 @@ package com.halley.mobile
 
 import android.content.Context
 import androidx.room.Dao
+import androidx.room.ColumnInfo
 import androidx.room.Database
 import androidx.room.Entity
 import androidx.room.Insert
@@ -37,7 +38,7 @@ data class TechnicalSnapshotEntity(
     val criticalDataIssue: Boolean,
     val dataWarnings: String,
     val calculatedAtMillis: Long,
-    val bollingerSqueeze: Boolean,
+    @ColumnInfo(defaultValue = "0") val bollingerSqueeze: Boolean,
     val obvTrend: String?,
     val turnoverTl: Double?,
     val high52Week: Double?,
@@ -48,8 +49,8 @@ data class TechnicalSnapshotEntity(
     val relativeStrength20: Double?,
     val relativeStrength60: Double?,
     val volumeRatio: Double?,
-    val lockedLastDay: Boolean,
-    val notes: String
+    @ColumnInfo(defaultValue = "0") val lockedLastDay: Boolean,
+    @ColumnInfo(defaultValue = "''") val notes: String
 )
 
 @Dao
