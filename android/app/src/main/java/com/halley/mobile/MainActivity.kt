@@ -100,7 +100,7 @@ private fun DashboardScreen() {
             newsItems = db.newsDao().latest(40)
         } catch (_: Exception) { }
         try {
-            val bars = YahooFinanceClient().dailyBars("THYAO")
+            val bars = withContext(Dispatchers.IO) { YahooFinanceClient().dailyBars("THYAO") }
             val last = bars.lastOrNull()
             if (last != null) {
                 val dao = HalleyDatabase.get(context).dailyPriceDao()
