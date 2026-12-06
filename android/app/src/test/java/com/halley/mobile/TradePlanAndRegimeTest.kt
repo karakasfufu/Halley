@@ -77,6 +77,14 @@ class TradePlanAndRegimeTest {
     }
 
     @Test
+    fun bistCalendarDoesNotCountOfficialExchangeHolidaysAsTradingDays() {
+        assertEquals(1, BistTradingCalendar.tradingDaysBetween(
+            LocalDate.parse("2026-05-18"), LocalDate.parse("2026-05-20")
+        ))
+        assertFalse(BistTradingCalendar.isTradingDay(LocalDate.parse("2026-05-19")))
+    }
+
+    @Test
     fun marketRegimeRequiresAtLeast210BenchmarkSessions() {
         assertEquals(null, MarketRegime.analyze(bars(200), emptyList()))
     }
