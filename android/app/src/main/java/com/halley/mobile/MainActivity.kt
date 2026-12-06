@@ -83,6 +83,7 @@ private fun DashboardScreen() {
     var regimeSummary by remember { mutableStateOf("Piyasa rejimi henüz hesaplanmadı") }
     var scannedSnapshots by remember { mutableStateOf<List<TechnicalSnapshotEntity>>(emptyList()) }
     var newsItems by remember { mutableStateOf<List<NewsItemEntity>>(emptyList()) }
+    var newsAnalysisRows by remember { mutableStateOf<List<NewsAnalysisEntity>>(emptyList()) }
     var showKeyDialog by remember { mutableStateOf(false) }
     var apiKeyInput by remember { mutableStateOf("") }
     var hasApiKey by remember { mutableStateOf(false) }
@@ -99,6 +100,7 @@ private fun DashboardScreen() {
             db.marketRegimeDao().latest()?.let { regimeSummary = it.summary }
             scannedSnapshots = db.technicalSnapshotDao().allLatest()
             newsItems = db.newsDao().latest(40)
+            newsAnalysisRows = db.newsAnalysisDao().latest(40)
         } catch (_: Exception) { }
         try {
             val bars = withContext(Dispatchers.IO) { YahooFinanceClient().dailyBars("THYAO") }
@@ -204,6 +206,7 @@ private fun DashboardScreen() {
                                             Triple(saved, latestAnalyses.firstOrNull { it.ticker == "THYAO" }, spend)
                                         }
                                         newsItems = HalleyDatabase.get(context).newsDao().latest(40)
+                                        newsAnalysisRows = HalleyDatabase.get(context).newsAnalysisDao().latest(40)
                                         val thyaoNews = result.second
                                         if (thyaoNews != null && analysis != null) {
                                             tradePlan = TradePlanEngine.create(
@@ -287,6 +290,40 @@ private fun DashboardScreen() {
                             Text("${news.source} · ${news.matchedTickersCsv.ifBlank { "Hisse eşleşmesi yok" }}",
                                 color = Color(0xFF7DD3A7), fontSize = 10.sp)
                             if (news.summary.isNotBlank()) Text(news.summary, color = Color(0xFF9AA8BC), fontSize = 11.sp)
+                        }
+                    }
+                }
+            }
+            item {
+                Text("AI HABER ETKİLERİ", color = Color(0xFF9AA8BC), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            }
+            if (newsAnalysisRows.isEmpty()) {
+                item {
+                    Text("Eşleşen haberleri analiz ettiğinde hisse etkileri burada görünecek.",
+                        color = Color(0xFF9AA8BC), fontSize = 11.sp)
+                }
+            } else {
+                items(newsAnalysisRows.take(12), key = { it.id }) { impact ->
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = Color(0xFF141E2E)),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text(impact.ticker, color = Color.White, fontWeight = FontWeight.Bold)
+                                val directionText = when (impact.direction) {
+                                    1 -> "Pozitif"
+                                    -1 -> "Negatif"
+                                    else -> "Nötr"
+                                }
+                                Text("$directionText · skor ${String.format(Locale.US, "%.2f", impact.score)}",
+                                    color = if (impact.direction > 0) Color(0xFF7DD3A7) else if (impact.direction < 0) Color(0xFFFF8A80) else Color(0xFF9AA8BC),
+                                    fontSize = 11.sp)
+                            }
+                            Text(impact.summary.ifBlank { impact.reason }, color = Color(0xFF9AA8BC), fontSize = 11.sp)
+                            Text("Güven ${String.format(Locale.US, "%.0f", impact.confidence * 100)}% · etki ${impact.impact}/5 · ${impact.persistence}",
+                                color = Color(0xFF7F8DA3), fontSize = 10.sp)
                         }
                     }
                 }
