@@ -22,7 +22,9 @@ This directory contains the first native Android implementation scaffold for the
 - KAP disclosure-list headline collection for recent disclosures, matched to the locally cached company universe. Full KAP disclosure body/PDF extraction and the Python reader's retry/backfill/coverage system are not yet ported.
 - Optional manual gpt-5-mini headline analysis. The user supplies their own API key; it is encrypted with Android Keystore. Analysis results and estimated token cost are stored locally, with a default $10/month guard.
 - If KAP's company list cannot be reached and no cached universe exists, the scanner falls back to THYAO, ASELS, TUPRS, GARAN and AKBNK. XU100 is fetched as the benchmark.
-- JUnit tests for RSI behavior, minimum history, core indicators, expanded snapshot fields and locked candles.
+- Deterministic historical SMA 20/50 backtest with next-session-open entries, ATR stops, 2R targets, conservative same-candle stop/target handling, position sizing, commission/slippage, max drawdown, win rate, profit factor and expectancy.
+- Dashboard backtest summary for THYAO using locally fetched Yahoo daily bars, with last five closed trades.
+- JUnit tests for RSI behavior, minimum history, core indicators, expanded snapshot fields, locked candles, backtest determinism, minimum history and risk-setting limits.
 
 ## Current limitations
 
@@ -31,7 +33,7 @@ This directory contains the first native Android implementation scaffold for the
 - Full-universe scanning depends on KAP's Excel endpoint being reachable and Yahoo Finance accepting sequential symbol requests. Yahoo rate limits or delisted symbols can still leave partial scan coverage; the app retains cached tickers and bars.
 - The Python project's current `regime.py` is a deterministic trend/volatility/breadth classifier, not a Hidden Markov Model; that current classifier is ported. A separate HMM model is not present in the current Python `main` implementation.
 - Risk controls and conditional breakout/pullback/support entry scenarios are ported, but they require a positive news context. A manual on-device trade journal records entry, quantity, optional SL/TP, exit and gross P/L. KAP/RSS ingestion, AI news scoring/second opinion, corporate-event and macro-calendar risk enrichment are not yet ported.
-- The Python historical KAP event pilot/backtest, automatic virtual trade evaluation, immutable prediction ledger, calibration and performance reporting are not ported yet. The Android journal is manual and does not automatically evaluate open positions against daily bars.
+- A first generic SMA 20/50 historical backtest is now ported and shown for THYAO. It is not yet a parity port of the Python KAP event pilot or the full Halley strategy. Automatic virtual trade evaluation, immutable prediction ledger, calibration and portfolio-level performance reporting remain outstanding. The real-trade journal is manual and does not automatically evaluate open positions against daily bars.
 - Python uses the BIST trading calendar for stale-data checks; the current Android check counts weekdays and does not yet account for exchange holidays. Exact Python/Kotlin parity is therefore not yet certified.
 - Local scan-complete notifications are implemented. Continuous foreground watch mode is not implemented. Android may restrict indefinite background execution; the app must not promise uninterrupted 24/7 work.
 - Yahoo Finance's chart endpoint is unofficial and can change, rate-limit, delay or deny access. Validate data freshness and source health before using any analysis output.
