@@ -100,12 +100,13 @@ class DailyScanWorker(
                                     paperDao.upsert(existing.applyEvaluation(evaluation, fetchedAt))
                                 }
 
-                                val freshPositiveNews = database.newsAnalysisDao()
-                                    .latestForTicker(ticker, 10)
-                                    .firstOrNull {
-                                        it.direction > 0 && it.score >= 1.5 &&
-                                            it.analyzedAtMillis >= now - TimeUnit.DAYS.toMillis(3)
-                                    }
+                                val latestNewsAnalysis = database.newsAnalysisDao()
+                                    .latestForTicker(ticker, 1)
+                                    .firstOrNull()
+                                val freshPositiveNews = latestNewsAnalysis?.takeIf {
+                                    it.direction > 0 && it.score >= 1.5 &&
+                                        it.analyzedAtMillis >= now - TimeUnit.DAYS.toMillis(3)
+                                }
                                 if (freshPositiveNews != null && !analysis.criticalDataIssue && analysis.atr14 != null) {
                                     val newsContext = TradeNewsContext(
                                         score = freshPositiveNews.score,
