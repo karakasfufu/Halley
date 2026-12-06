@@ -45,6 +45,13 @@ class DailyScanWorker(
             }
 
             val cachedTickers = tickerDao.allTickers()
+            if (inputData.getInt("offset", 0) == 0) {
+                try {
+                    val news = NewsFeedClient().fetchLatest(cachedTickers, now)
+                    if (news.isNotEmpty()) database.newsDao().upsertAll(news.map { it.toEntity(now) })
+                    database.newsDao().deleteOlderThan(now - TimeUnit.DAYS.toMillis(30))
+                } catch (_: Exception) { }
+            }
             val tickers = cachedTickers.map { it.ticker }.ifEmpty {
                 listOf("THYAO", "ASELS", "TUPRS", "GARAN", "AKBNK")
             }
