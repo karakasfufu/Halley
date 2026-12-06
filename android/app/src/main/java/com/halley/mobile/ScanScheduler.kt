@@ -37,10 +37,12 @@ class DailyScanWorker(
 
             var totalRows = benchmark.size
             val snapshots = mutableListOf<TechnicalSnapshotEntity>()
+            val scannedBars = mutableListOf<List<DailyBar>>()
             for (ticker in sample) {
                 val bars = client.dailyBars(ticker)
                 if (bars.isEmpty()) continue
                 priceDao.upsertAll(bars.toEntities(ticker, fetchedAt))
+                scannedBars += bars
                 totalRows += bars.size
 
                 val analysis = TechnicalAnalysis.analyze(
@@ -53,7 +55,18 @@ class DailyScanWorker(
             }
             if (snapshots.isNotEmpty()) snapshotDao.upsertAll(snapshots)
 
-            if (totalRows == 0) Result.retry() else Result.success()
+            val regime = if (benchmark.isNotEmpty()) {
+                MarketRegime.analyze(benchmark, scannedBars)?.also {
+                    database.marketRegimeDao().save(it.toEntity(fetchedAt))
+                }
+            } else null
+
+            if (totalRows == 0) {
+                Result.retry()
+            } else {
+                MarketNotification.showScanComplete(applicationContext, snapshots.size, regime)
+                Result.success()
+            }
         } catch (_: Exception) {
             Result.retry()
         }
