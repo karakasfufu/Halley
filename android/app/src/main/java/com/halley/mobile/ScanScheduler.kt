@@ -33,7 +33,7 @@ class DailyScanWorker(
             if (universeStale) {
                 try {
                     val companies = CompanyUniverseClient().fetchTickers()
-                    if (companies.isNotEmpty()) {
+                    if (companies.size >= 50) {
                         tickerDao.deleteAll()
                         tickerDao.upsertAll(companies.map {
                             TrackedTickerEntity(it.ticker, it.companyName, now)
