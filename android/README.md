@@ -17,18 +17,20 @@ This directory contains the first native Android implementation scaffold for the
 - SMA, EMA, Wilder RSI, MACD, ATR, ADX, Bollinger Bands and squeeze detection.
 - Volume ratio, OBV direction, estimated average daily traded value (close × volume), 20/60-day support and resistance, prior support levels, 52-week high/low, swing low, and benchmark-relative strength.
 - Basic data-quality checks for stale weekday data, large price gaps, unusual daily moves, missing OHLC, zero-volume days and locked daily candles.
-- A network-constrained daily WorkManager scan that stores sample-universe analysis snapshots.
-- Initial sample universe: THYAO, ASELS, TUPRS, GARAN, AKBNK, plus XU100 when Yahoo returns it.
+- A network-constrained daily WorkManager scan that refreshes the KAP company Excel list weekly, stores the ticker universe locally, and scans it in sequential 25-symbol batches to reduce single-worker timeouts.
+- If KAP's company list cannot be reached and no cached universe exists, the scanner falls back to THYAO, ASELS, TUPRS, GARAN and AKBNK. XU100 is fetched as the benchmark.
 - JUnit tests for RSI behavior, minimum history, core indicators, expanded snapshot fields and locked candles.
 
 ## Current limitations
 
 - This is an early scaffold, not a release APK.
 - The first GitHub Actions attempt stopped during Android SDK setup because the setup action requested the removed legacy `tools` package; it did not reach Gradle or compile the app. The workflow was corrected to install `platform-tools` only, then SDK 35. A new successful run is still required before treating the project as build-verified.
-- The scanner currently downloads a small sample universe; the full BIST/KAP universe is not ported. The XU100 benchmark is optional and relative-strength values remain unavailable when its data is missing.
-- HMM/regime detection, news ingestion/scoring, trade-plan risk engine, backtest and journal engines are not ported yet.
+- Full-universe scanning depends on KAP's Excel endpoint being reachable and Yahoo Finance accepting sequential symbol requests. Yahoo rate limits or delisted symbols can still leave partial scan coverage; the app retains cached tickers and bars.
+- The Python project's current `regime.py` is a deterministic trend/volatility/breadth classifier, not a Hidden Markov Model; that current classifier is ported. A separate HMM model is not present in the current Python `main` implementation.
+- Risk controls and conditional breakout/pullback/support entry scenarios are ported, but they require a positive news context. KAP/RSS ingestion, AI news scoring/second opinion, corporate-event and macro-calendar risk enrichment are not yet ported.
+- Backtest, trade journal, immutable prediction ledger, calibration and performance reporting are not ported yet.
 - Python uses the BIST trading calendar for stale-data checks; the current Android check counts weekdays and does not yet account for exchange holidays. Exact Python/Kotlin parity is therefore not yet certified.
-- Continuous foreground watch mode and notification UX are not implemented yet. Android may restrict indefinite background execution; the app must not promise uninterrupted 24/7 work.
+- Local scan-complete notifications are implemented. Continuous foreground watch mode is not implemented. Android may restrict indefinite background execution; the app must not promise uninterrupted 24/7 work.
 - Yahoo Finance's chart endpoint is unofficial and can change, rate-limit, delay or deny access. Validate data freshness and source health before using any analysis output.
 - The app does not submit broker orders.
 
