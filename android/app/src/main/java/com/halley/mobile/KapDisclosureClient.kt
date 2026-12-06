@@ -76,6 +76,7 @@ class KapDisclosureClient {
                 val dateText = item.optString("publishDate")
                 val published = parsePublishDate(dateText) ?: continue
                 if (published > nowMillis + TimeUnit.HOURS.toMillis(6)) continue
+                if (published < nowMillis - TimeUnit.DAYS.toMillis(3)) continue
                 val subject = item.optString("subject")
                 val title = listOf(item.optString("kapTitle"), item.optString("summary").ifBlank { subject })
                     .filter { it.isNotBlank() && it != "null" }.joinToString(": ")

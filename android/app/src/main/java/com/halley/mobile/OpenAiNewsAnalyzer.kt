@@ -24,12 +24,32 @@ data class NewsAnalysisResult(
     val estimatedUsd: Double
 )
 
+class OpenAiException(message: String, val httpCode: Int) : Exception(message)
+
+/** Results of one API request plus what the request itself cost, even when nothing was usable. */
+data class NewsAnalysisBatch(val results: List<NewsAnalysisResult>, val requestUsd: Double)
+
 class OpenAiNewsAnalyzer {
+    companion object {
+        const val MODEL = "gpt-5-mini"
+        /** USD per 1M tokens used for local cost estimates (input, output). */
+        const val INPUT_PRICE_PER_M = 0.25
+        const val OUTPUT_PRICE_PER_M = 2.0
+        const val MAX_OUTPUT_TOKENS = 1800
+
+        fun estimateUsd(inputTokens: Int, outputTokens: Int): Double =
+            inputTokens * INPUT_PRICE_PER_M / 1_000_000.0 + outputTokens * OUTPUT_PRICE_PER_M / 1_000_000.0
+
+        /** Upper-bound estimate for one request, used before calling the API to respect the budget. */
+        fun worstCaseUsd(textLength: Int): Double =
+            estimateUsd(((textLength / 3.0) + 800.0).toInt(), MAX_OUTPUT_TOKENS)
+    }
+
     private val http = OkHttpClient.Builder().callTimeout(90, TimeUnit.SECONDS).build()
     private val jsonMedia = "application/json; charset=utf-8".toMediaType()
 
-    fun analyze(news: MarketNewsItem, apiKey: String, nowMillis: Long = System.currentTimeMillis()): List<NewsAnalysisResult> {
-        if (apiKey.isBlank() || news.matchedTickers.isEmpty()) return emptyList()
+    fun analyze(news: MarketNewsItem, apiKey: String, nowMillis: Long = System.currentTimeMillis()): NewsAnalysisBatch {
+        if (apiKey.isBlank() || news.matchedTickers.isEmpty()) return NewsAnalysisBatch(emptyList(), 0.0)
         val prompt = """
             Borsa İstanbul haberini yalnız verilen metne dayanarak değerlendir.
             Rakam veya olay uydurma. Sonradan oluşan fiyat hareketlerini kullanma.
@@ -46,8 +66,8 @@ class OpenAiNewsAnalyzer {
             Haber metni: ${news.summary}
         """.trimIndent()
         val body = JSONObject()
-            .put("model", "gpt-5-mini")
-            .put("max_completion_tokens", 1800)
+            .put("model", MODEL)
+            .put("max_completion_tokens", MAX_OUTPUT_TOKENS)
             .put("response_format", JSONObject().put("type", "json_object"))
             .put("messages", JSONArray()
                 .put(JSONObject().put("role", "system").put("content", "Sen dikkatli bir BIST haber sınıflandırıcısısın. Yalnızca JSON üret."))
@@ -63,7 +83,13 @@ class OpenAiNewsAnalyzer {
             val responseText = response.body?.string().orEmpty()
             if (!response.isSuccessful) {
                 val detail = try { JSONObject(responseText).optJSONObject("error")?.optString("message") } catch (_: Exception) { null }
-                error("OpenAI API HTTP ${response.code}: ${detail ?: "istek başarısız"}")
+                val friendly = when (response.code) {
+                    401 -> "API anahtarı geçersiz veya iptal edilmiş"
+                    429 -> "OpenAI kota/istek sınırı aşıldı"
+                    in 500..599 -> "OpenAI sunucusu geçici olarak yanıt vermiyor"
+                    else -> UserMessages.redact(detail).ifBlank { "istek başarısız" }
+                }
+                throw OpenAiException("OpenAI HTTP ${response.code}: $friendly", response.code)
             }
             val root = JSONObject(responseText)
             val message = root.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("message")
@@ -100,10 +126,13 @@ class OpenAiNewsAnalyzer {
                     confidence = confidence, persistence = persistence, score = score,
                     reason = item.optString("reason"), summary = item.optString("summary"),
                     inputTokens = inputTokens, outputTokens = outputTokens,
-                    estimatedUsd = inputTokens * 0.25 / 1_000_000.0 + outputTokens * 2.0 / 1_000_000.0
+                    estimatedUsd = 0.0
                 )
             }
-            return results
+            // Token usage is per request; split it across tickers so monthly totals are not double counted.
+            val requestUsd = estimateUsd(inputTokens, outputTokens)
+            val share = if (results.isEmpty()) 0.0 else requestUsd / results.size
+            return NewsAnalysisBatch(results.map { it.copy(estimatedUsd = share) }, requestUsd)
         }
     }
 }

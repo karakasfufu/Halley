@@ -37,6 +37,7 @@ class NewsFeedClient {
     fun fetchLatest(companies: List<TrackedTickerEntity>, nowMillis: Long = System.currentTimeMillis()): List<MarketNewsItem> {
         val cutoff = nowMillis - TimeUnit.DAYS.toMillis(3)
         val result = mutableListOf<MarketNewsItem>()
+        val matcher = TickerMatcher(companies)
         feeds.forEach { feed ->
             try {
                 val request = Request.Builder().url(feed.url).header("User-Agent", "Mozilla/5.0 Halley Android").build()
@@ -45,13 +46,7 @@ class NewsFeedClient {
                     val bytes = response.body?.bytes() ?: return@use
                     parseFeed(bytes, feed.source).forEach { item ->
                         if (item.publishedAtMillis in cutoff..(nowMillis + TimeUnit.HOURS.toMillis(6))) {
-                            val matched = companies.filter { company ->
-                                val tickerPattern = Regex("(?<![A-Z0-9])${Regex.escape(company.ticker)}(?![A-Z0-9])")
-                                tickerPattern.containsMatchIn(item.title.uppercase(Locale.ROOT) + " " + item.summary.uppercase(Locale.ROOT)) ||
-                                    (company.companyName.length >= 6 &&
-                                        (item.title + " " + item.summary).contains(company.companyName, ignoreCase = true))
-                            }.map { it.ticker }.distinct()
-                            result += item.copy(matchedTickers = matched)
+                            result += item.copy(matchedTickers = matcher.match(item.title, item.summary))
                         }
                     }
                 }
@@ -93,7 +88,7 @@ class NewsFeedClient {
                     val tag = parser.name.lowercase(Locale.ROOT)
                     if ((tag == "item" || tag == "entry") && current != null) {
                         val row = current!!
-                        val title = row["title"].orEmpty()
+                        val title = decodeEntities(row["title"].orEmpty()).replace(Regex("<[^>]*>"), " ").trim()
                         val url = row["url"].orEmpty()
                         val dateText = row["date"] ?: row["published"] ?: row["updated"]
                         val published = parseDate(dateText)
@@ -101,6 +96,8 @@ class NewsFeedClient {
                             val summary = (row["description"] ?: row["summary"] ?: row["content"]).orEmpty()
                                 .replace(Regex("<[^>]*>"), " ")
                                 .replace(Regex("\\s+"), " ")
+                                .let(::decodeEntities)
+                                .trim()
                                 .take(1800)
                             val id = sha256(if (url.isNotBlank()) url else "$source|$title|$published")
                             items += MarketNewsItem(id, title, url, source, published, summary, emptyList())
@@ -114,10 +111,16 @@ class NewsFeedClient {
         return items
     }
 
+    private fun decodeEntities(text: String): String = text
+        .replace("&amp;", "&").replace("&quot;", "\"").replace("&#39;", "'").replace("&apos;", "'")
+        .replace("&lt;", "<").replace("&gt;", ">").replace("&nbsp;", " ")
+
     private fun parseDate(value: String?): Long? {
         if (value.isNullOrBlank()) return null
         val patterns = listOf(
             "EEE, dd MMM yyyy HH:mm:ss Z",
+            "EEE, dd MMM yyyy HH:mm:ss zzz",
+            "dd MMM yyyy HH:mm:ss Z",
             "EEE, dd MMM yyyy HH:mm Z",
             "yyyy-MM-dd'T'HH:mm:ssXXX",
             "yyyy-MM-dd'T'HH:mm:ss'Z'",
