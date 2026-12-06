@@ -68,6 +68,7 @@ private fun DashboardScreen() {
     var status by remember { mutableStateOf("Henüz veri alınmadı") }
     var latest by remember { mutableStateOf("Günlük tarama planlandı") }
     var analysis by remember { mutableStateOf<TechnicalSnapshot?>(null) }
+    var tradePlan by remember { mutableStateOf<TradePlanResult?>(null) }
     var regimeSummary by remember { mutableStateOf("Piyasa rejimi henüz hesaplanmadı") }
 
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -82,6 +83,7 @@ private fun DashboardScreen() {
                 val dao = HalleyDatabase.get(context).dailyPriceDao()
                 dao.upsertAll(bars.toEntities("THYAO", System.currentTimeMillis()))
                 analysis = TechnicalAnalysis.analyze("THYAO", bars, today = LocalDate.now())
+                tradePlan = TradePlanEngine.create(analysis, TradeNewsContext())
                 latest = "THYAO kapanış: ${String.format(Locale.US, "%.2f", last.close)} TL · ${last.date}"
                 status = if (analysis?.criticalDataIssue == true) {
                     "Veri uyarısı: yeni işlem planı oluşturulamaz"
@@ -100,6 +102,7 @@ private fun DashboardScreen() {
                 val cachedLast = cachedBars.lastOrNull()
                 if (cachedLast != null) {
                     analysis = TechnicalAnalysis.analyze("THYAO", cachedBars, today = LocalDate.now())
+                    tradePlan = TradePlanEngine.create(analysis, TradeNewsContext())
                     latest = "THYAO önbellek kapanışı: ${String.format(Locale.US, "%.2f", cachedLast.close)} TL · ${cachedLast.date}"
                     status = "İnternet bağlantısı yok · yerel veri kullanılıyor"
                 } else {
@@ -205,6 +208,37 @@ private fun DashboardScreen() {
                                 Text("Kritik veri sorunu: işlem planı engellendi.", color = Color(0xFFFF8A80), fontSize = 12.sp, fontWeight = FontWeight.Bold)
                             }
                         }
+                    }
+                }
+            }
+            item {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFF172438)),
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                        Text("İŞLEM PLANI / RİSK KONTROLÜ", color = Color(0xFF9AA8BC), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        val plan = tradePlan
+                        if (plan == null) {
+                            Text("Teknik analiz bekleniyor.", color = Color.White, fontSize = 13.sp)
+                        } else if (!plan.available) {
+                            Text(plan.reason ?: "İşlem senaryosu oluşturulmadı.", color = Color.White, fontSize = 13.sp)
+                            Text("Haber analiz modülü henüz bağlanmadı. Haber teyidi olmadan alım senaryosu üretilmez.",
+                                color = Color(0xFFFFC078), fontSize = 11.sp)
+                        } else {
+                            IndicatorRow("Referans giriş", plan.referenceEntry)
+                            IndicatorRow("Stop Loss", plan.stopLoss)
+                            IndicatorRow("Take Profit", plan.takeProfit)
+                            Text("Risk seviyesi: ${plan.riskLevel ?: "ölçülemedi"} · R/R: ${plan.riskReward?.let { String.format(Locale.US, "%.2f", it) } ?: "yok"}",
+                                color = Color.White, fontSize = 12.sp)
+                            plan.scenarios.forEach { scenario ->
+                                Text("${scenario.name}: ${scenario.quality} · R/R ${String.format(Locale.US, "%.2f", scenario.riskReward1)}",
+                                    color = Color(0xFF9AA8BC), fontSize = 11.sp)
+                            }
+                        }
+                        Text("Otomatik emir gönderilmez. Seviyeler geçmiş veriyle ayrıca doğrulanmalıdır.",
+                            color = Color(0xFF7F8DA3), fontSize = 10.sp)
                     }
                 }
             }
