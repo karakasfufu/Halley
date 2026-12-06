@@ -90,12 +90,12 @@ object TradePlanEngine {
 
     private fun targetLevels(
         entry: Double, risk: Double, atr: Double, candidates: List<Level>
-    ): Pair<DoubleArray> {
+    ): DoubleArray {
         val eligible = candidates.filter { it.price > entry + TARGET_MIN_ATR * atr && it.price <= entry + TARGET_MAX_ATR * atr }
         val tp1 = eligible.firstOrNull()?.price ?: entry + 2.0 * risk
         val tp2 = eligible.firstOrNull { it.price > tp1 + TARGET_MIN_ATR * atr }?.price
             ?: max(entry + 3.0 * risk, tp1 + risk)
-        return Pair(doubleArrayOf(tp1, tp2))
+        return doubleArrayOf(tp1, tp2)
     }
 
     private fun finish(
@@ -107,7 +107,7 @@ object TradePlanEngine {
         val risk = entry - sl
         if (risk <= 0.0) return EntryScenario(type, name, order, entry, sl, entry, entry, 0.0, 0.0,
             "elverişsiz", validity, confirmation, invalidation, notes + "Zarar durdur girişin üstünde.")
-        val targets = targetLevels(entry, risk, atr, candidates).first
+        val targets = targetLevels(entry, risk, atr, candidates)
         val rr1 = (targets[0] - entry) / risk
         val rr2 = (targets[1] - entry) / risk
         val stopPct = (entry - sl) / entry * 100.0
