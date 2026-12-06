@@ -128,7 +128,7 @@ class DailyScanWorker(
                 val regime = MarketRegime.analyze(benchmark, allConstituents)
                 if (regime != null) database.marketRegimeDao().save(regime.toEntity(fetchedAt))
                 if (totalRows > 0 || snapshots.isNotEmpty()) {
-                    val analyzedCount = snapshotDao.allLatest().size
+                    val analyzedCount = snapshotDao.allLatest().count { it.asOf == benchmarkDate }
                     MarketNotification.showScanComplete(applicationContext, analyzedCount, tickers.size, regime)
                 }
             }
