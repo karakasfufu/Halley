@@ -57,6 +57,8 @@ class ScanEngine(
         val RATE_LIMIT_PAUSE_MILLIS: Long = TimeUnit.MINUTES.toMillis(10)
         private val NEWS_SIGNAL_WINDOW_MILLIS = TimeUnit.DAYS.toMillis(3)
         private const val MIN_NEWS_SCORE = 1.5
+        /** Codes Yahoo has no prices for are retried once a week (Python NO_DATA_RETRY_DAYS). */
+        val NO_PRICE_RETRY_MILLIS: Long = TimeUnit.DAYS.toMillis(7)
     }
 
     /** Starts a run unless another one is genuinely in progress. Returns null when skipped. */
@@ -105,6 +107,9 @@ class ScanEngine(
 
         val batch = tickers.drop(start).take(batchSize)
         val snapshots = mutableListOf<TechnicalSnapshotEntity>()
+        val noPriceDao = db.noPriceTickerDao()
+        val noPriceMarks = noPriceDao.all().associate { it.ticker to it.markedAtMillis }
+        var noPrice = 0
         var processed = 0
         var analyzed = 0
         var cached = 0
@@ -115,8 +120,16 @@ class ScanEngine(
         var rateLimited = false
 
         for ((index, ticker) in batch.withIndex()) {
+            val markedAt = noPriceMarks[ticker]
+            if (markedAt != null && now - markedAt < NO_PRICE_RETRY_MILLIS) {
+                // Known not to be traded (no Yahoo price): skip without a network call.
+                noPrice++
+                processed++
+                continue
+            }
             try {
                 val loaded = loadBars(ticker, now)
+                if (markedAt != null) noPriceDao.clear(ticker)
                 if (loaded.fromCache) cached++
                 val cleaned = MarketDataGuard.clean(loaded.bars, now)
                 val raw = TechnicalAnalysis.analyze(ticker, cleaned.bars, benchmark.takeIf { it.isNotEmpty() }, today)
@@ -144,11 +157,21 @@ class ScanEngine(
                 rateLimited = true
                 AppLog.warn(db, SOURCE, "Yahoo istek sınırı: tarama ${start + processed}. hissede duraklatıldı")
                 break
+            } catch (e: SymbolUnavailableException) {
+                processed++
+                if (db.dailyPriceDao().latest(ticker, 1).isEmpty()) {
+                    // Never had a price: most likely a KAP company whose shares are not traded.
+                    noPrice++
+                    noPriceDao.mark(NoPriceTickerEntity(ticker, now))
+                } else {
+                    failed++
+                    AppLog.warn(db, SOURCE, "$ticker için yeni fiyat yok (işlem durdurulmuş olabilir); önbellek korunuyor")
+                }
             } catch (e: Exception) {
-                // A single delisted, suspended or failing symbol must not stop the rest of the batch.
+                // A single failing symbol must not stop the rest of the batch.
                 failed++
                 processed++
-                if (e !is SymbolUnavailableException) AppLog.warn(db, SOURCE, "$ticker verisi alınamadı: ${UserMessages.forException(e)}")
+                AppLog.warn(db, SOURCE, "$ticker verisi alınamadı: ${UserMessages.forException(e)}")
             }
             if (index < batch.lastIndex && pauseBetweenSymbolsMillis > 0) delay(pauseBetweenSymbolsMillis)
         }
@@ -164,6 +187,7 @@ class ScanEngine(
             staleCount = run.staleCount + stale,
             criticalCount = run.criticalCount + critical,
             signalCount = run.signalCount + signals,
+            noPriceCount = run.noPriceCount + noPrice,
             benchmarkDate = benchmark.lastOrNull()?.date ?: run.benchmarkDate,
             nextOffset = nextOffset
         )
@@ -185,6 +209,7 @@ class ScanEngine(
 
     private suspend fun finish(current: ScanRunEntity, benchmark: List<DailyBar>, now: Long): ScanRunEntity {
         var regimeText = "Piyasa rejimi için endeks verisi yok"
+        var regimeRow: MarketRegimeEntity? = null
         if (benchmark.isNotEmpty()) {
             val benchmarkDate = benchmark.last().date
             val constituents = db.dailyPriceDao().forDate(benchmarkDate)
@@ -194,14 +219,26 @@ class ScanEngine(
                 .map { ticker -> db.dailyPriceDao().latest(ticker, 80).asReversed().map { it.toBar() } }
             val regime = MarketRegime.analyze(benchmark, constituents)
             if (regime != null) {
-                db.marketRegimeDao().save(regime.toEntity(now))
+                val entity = regime.toEntity(now)
+                regimeRow = entity
+                db.marketRegimeDao().save(entity)
                 regimeText = "Piyasa: ${regime.trend} · oynaklık ${regime.volatility ?: "ölçülemedi"}"
             }
         }
-        val coverageOk = current.expectedCount > 0 && current.analyzedCount >= (current.expectedCount * 0.9)
+        // Codes with no Yahoo price at all are not traded; coverage is measured on the tradable universe.
+        val tradable = current.expectedCount - current.noPriceCount
+        val coverageOk = tradable > 0 && current.analyzedCount >= (tradable * 0.9)
         val status = if (coverageOk) ScanRunStatus.COMPLETED else ScanRunStatus.PARTIAL
+        val ready = try {
+            computeReadyPicks(current.id, benchmark, regimeRow ?: db.marketRegimeDao().latest(), now)
+        } catch (e: Exception) {
+            AppLog.error(db, SOURCE, "Hazır fırsatlar hesaplanamadı", e)
+            null
+        }
         val message = buildString {
-            append("${current.analyzedCount}/${current.expectedCount} hisse analiz edildi")
+            append("${current.analyzedCount}/$tradable hisse analiz edildi")
+            if (ready != null) append(" · ${ready.first} haberli, ${ready.second} teknik hazır fırsat")
+            if (current.noPriceCount > 0) append(" · ${current.noPriceCount} KAP kodunun fiyatı yok (işlem görmüyor olabilir)")
             if (current.failedCount > 0) append(" · ${current.failedCount} veri alınamadı")
             if (current.staleCount > 0) append(" · ${current.staleCount} eski veri")
             if (current.criticalCount > 0) append(" · ${current.criticalCount} kritik veri uyarısı")
@@ -213,6 +250,7 @@ class ScanEngine(
         val cutoff = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
         db.dailyPriceDao().deleteOlderThan(cutoff.minusDays(800).toString())
         db.technicalSnapshotDao().deleteOlderThan(cutoff.minusDays(400).toString())
+        db.readyPickDao().deleteOlderThan(cutoff.minusDays(400).toString())
         AppLog.info(db, SOURCE, "Tarama bitti ($status): $message")
         return done
     }
@@ -336,6 +374,124 @@ class ScanEngine(
                 )
             )
         }
+    }
+
+    /**
+     * Selects "hazır fırsatlar" for the latest settled session from the cached data of this scan and
+     * records each pick as a virtual trade (segmented by its own strategy version). Returns
+     * (news picks, technical-only picks).
+     */
+    private suspend fun computeReadyPicks(runId: String, benchmark: List<DailyBar>, regime: MarketRegimeEntity?, now: Long): Pair<Int, Int> {
+        val session = MarketDataGuard.latestSettledSession(now).toString()
+        val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
+        val fresh = db.technicalSnapshotDao().allLatest().filter { it.asOf == session && !it.criticalDataIssue }
+        val since = now - NEWS_SIGNAL_WINDOW_MILLIS
+        val newsByTicker = db.newsAnalysisDao().latest(500).map { it.ticker }.distinct().associateWith { ticker ->
+            db.newsAnalysisDao().freshForTicker(ticker, since, now, 10)
+        }.filterValues { it.isNotEmpty() }
+        val positive = newsByTicker.mapValues { (_, rows) ->
+            rows.filter { it.analysis.direction > 0 && it.analysis.score >= ReadyOpportunities.MIN_NEWS_SCORE }
+                .maxByOrNull { it.analysis.score }
+        }.filterValues { it != null }.mapValues { it.value!! }
+        val negative = newsByTicker.filterValues { rows -> rows.any { it.analysis.direction < 0 } }.keys
+        val names = db.trackedTickerDao().allTickers().associate { it.ticker to it.companyName }
+
+        suspend fun analysisFor(ticker: String): Pair<TechnicalSnapshot, List<DailyBar>>? {
+            val bars = MarketDataGuard.clean(db.dailyPriceDao().latest(ticker, 520).asReversed().map { it.toBar() }, now).bars
+            val analysis = TechnicalAnalysis.analyze(ticker, bars, benchmark.takeIf { it.isNotEmpty() }, today) ?: return null
+            return if (analysis.asOf == session) analysis to bars else null
+        }
+
+        val newsPicks = mutableListOf<ReadyPick>()
+        val techPicks = mutableListOf<ReadyPick>()
+        val freshTickers = fresh.map { it.ticker }.toSet()
+        for ((ticker, news) in positive) {
+            if (ticker !in freshTickers || ticker in negative) continue
+            val (analysis, bars) = analysisFor(ticker) ?: continue
+            ReadyOpportunities.buildNews(analysis, bars, news.analysis).pick?.let { newsPicks += it }
+        }
+        // Technical-only: cheap pre-filter on the stored snapshot, full analysis only for uptrend stocks.
+        for (row in fresh) {
+            if (row.ticker in positive || row.ticker in negative || !row.trend.startsWith("Yükseliş")) continue
+            val (analysis, bars) = analysisFor(row.ticker) ?: continue
+            ReadyOpportunities.buildTech(analysis, bars).pick?.let { techPicks += it }
+        }
+        val rankedNews = ReadyOpportunities.rankNews(newsPicks)
+        val rankedTech = ReadyOpportunities.rankTech(techPicks)
+        val rows = (rankedNews.mapIndexed { i, p -> p to i } + rankedTech.mapIndexed { i, p -> p to i }).map { (p, rank) ->
+            val tradeId = try {
+                createReadyTrade(p, analysisFor(p.ticker)?.first, regime, now)
+            } catch (e: Exception) {
+                AppLog.error(db, SOURCE, "${p.ticker} hazır fırsat sanal işlemi kaydedilemedi", e)
+                null
+            }
+            ReadyPickEntity(
+                id = "${p.signalDay}_${p.source}_${p.ticker}", runId = runId, createdAtMillis = now, signalDay = p.signalDay,
+                ticker = p.ticker, companyName = names[p.ticker].orEmpty(), source = p.source, scenarioType = p.type,
+                scenarioName = p.typeName, rank = rank, lastClose = p.lastClose, entry = p.entry, entryLow = p.entryLow,
+                maxEntry = p.maxEntry, stopLoss = p.stopLoss, takeProfit1 = p.takeProfit1, takeProfit2 = p.takeProfit2,
+                riskReward1 = p.riskReward1, horizonLow = p.horizonLow, horizonHigh = p.horizonHigh, techScore = p.techScore,
+                newsScore = p.newsScore, riskLevel = p.riskLevel, risks = p.risks.joinToString("\n"), reason = p.reason,
+                overallScore = p.overallScore, paperTradeId = tradeId
+            )
+        }
+        db.readyPickDao().replaceDay(session, rows)
+        AppLog.info(db, SOURCE, "Hazır fırsatlar ($session): ${rankedNews.size} haberli, ${rankedTech.size} yalnız teknik" +
+            " (aday: ${newsPicks.size} + ${techPicks.size})")
+        return rankedNews.size to rankedTech.size
+    }
+
+    /**
+     * Records a ready pick as a virtual trade: a limit at the maximum entry valid for the next session
+     * only (Python: no buy if the open is above the maximum entry). Returns the trade id.
+     */
+    private suspend fun createReadyTrade(pick: ReadyPick, analysis: TechnicalSnapshot?, regime: MarketRegimeEntity?, now: Long): String? {
+        analysis ?: return null
+        val paperDao = db.paperTradeDao()
+        val paperId = "${pick.ticker}_${pick.signalDay}_hazir"
+        if (paperDao.findId(paperId) != null) return paperId
+        if (paperDao.findId("${pick.ticker}_${pick.signalDay}") != null) return null // already a news signal that day
+        if (!(pick.stopLoss < pick.maxEntry && pick.takeProfit1 > pick.maxEntry && pick.takeProfit2 >= pick.takeProfit1)) return null
+        val record = PaperTradeRecord(
+            ticker = pick.ticker, signalDate = pick.signalDay, scenarioType = pick.type, plannedEntry = pick.maxEntry,
+            stopLoss = pick.stopLoss, takeProfit1 = pick.takeProfit1, takeProfit2 = pick.takeProfit2, validityBars = 1
+        )
+        val bars = db.dailyPriceDao().latest(pick.ticker, 60).asReversed().map { it.toBar() }
+        val saved = record.toEntity(paperId, PaperTradeEvaluator.evaluate(record, bars), now)
+        val news = pick.newsAnalysisId?.let { id -> db.newsAnalysisDao().latest(500).firstOrNull { it.id == id } }
+        val scenario = EntryScenario(
+            type = pick.type, name = pick.typeName,
+            order = "Ertesi seans: %.2f TL'ye kadar limit (açılış üstündeyse alım yok)".format(pick.maxEntry),
+            entry = pick.entry, stopLoss = pick.stopLoss, takeProfit1 = pick.takeProfit1, takeProfit2 = pick.takeProfit2,
+            riskReward1 = pick.riskReward1, riskReward2 = (pick.takeProfit2 - pick.entry) / (pick.entry - pick.stopLoss),
+            quality = "iyi", validityDays = 1, confirmation = pick.reason,
+            invalidation = "Açılış %.2f TL üstündeyse ya da %.2f TL altında kapanışta plan geçersiz.".format(pick.maxEntry, pick.stopLoss),
+            notes = pick.risks
+        )
+        val bar = bars.lastOrNull { it.date == pick.signalDay } ?: return null
+        db.withTransaction {
+            paperDao.upsert(saved)
+            db.predictionSnapshotDao().append(
+                PredictionSnapshotFactory.create(
+                    tradeId = paperId, analysis = analysis, bar = bar, news = news,
+                    newsItem = news?.let { db.newsDao().byId(it.newsId) }, scenario = scenario, regime = regime,
+                    fetchedAtMillis = now, capturedAtMillis = now,
+                    strategyVersion = if (pick.source == ReadyOpportunities.SOURCE_TECH) PredictionSnapshotFactory.READY_TECH_VERSION
+                        else PredictionSnapshotFactory.READY_NEWS_VERSION
+                )
+            )
+            db.paperTradeEventDao().append(
+                PaperTradeEventEntity(
+                    id = "${paperId}_${now}_sinyal_olustu", tradeId = paperId, ticker = pick.ticker, eventDate = pick.signalDay,
+                    eventType = "sinyal_olustu", status = saved.status, entryPrice = saved.entryPrice,
+                    netReturnPercent = saved.netReturnPercent, outcome = saved.outcome,
+                    detail = (if (pick.source == ReadyOpportunities.SOURCE_TECH) "Yalnız teknik" else "Haberli") +
+                        " hazır fırsat: ${pick.typeName}, teknik ${pick.techScore}/10, R/G 1:%.1f".format(pick.riskReward1),
+                    createdAtMillis = now
+                )
+            )
+        }
+        return paperId
     }
 
     /** Creates a virtual signal only from fresh, settled data plus recently PUBLISHED positive news. */

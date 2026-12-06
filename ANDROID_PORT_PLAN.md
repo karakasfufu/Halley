@@ -1,7 +1,7 @@
 # Halley Android Native Port Plan
 
 Status: **debug beta — unit tests and debug APK build verified in CI; not yet exercised on a physical device.**
-Target branch: `android-native-port` · Repository: `karakasfufu/Halley` · App version `0.2.0-beta` (versionCode 2)
+Target branch: `android-native-port` · Repository: `karakasfufu/Halley` · App version `0.3.0-beta` (versionCode 3)
 
 > The Android port is a native Kotlin/Jetpack Compose application. The Python `regime.py` classifier is deterministic
 > trend/volatility/breadth logic, not an HMM; the Android implementation follows that deterministic design.
@@ -12,7 +12,7 @@ Target branch: `android-native-port` · Repository: `karakasfufu/Halley` · App 
 |---|---|---|
 | Unit tests (`gradle -p android testDebugUnitTest`) | GitHub Actions `Android CI` — see "CI record" below | n/a |
 | Debug APK (`gradle -p android assembleDebug`) | Built and uploaded as artifact `halley-android-debug-apk` | **not installed yet** |
-| Room migrations 1→12 and 10→12 with data | Robolectric `DatabaseMigrationTest` (Room schema validation runs after migration) | not yet |
+| Room migrations 1→13 and 10→13 with data | Robolectric `DatabaseMigrationTest` (Room schema validation runs after migration) | not yet |
 | Append-only ledger | SQLite triggers; tests prove UPDATE/DELETE are rejected | not yet |
 | Indicator parity with Python | `PythonParityTest`: 3 fixtures generated from `bist_haber/technical.py` (40+ fields each, 1e-6 tolerance) | n/a |
 | Scan engine | Robolectric `ScanEngineTest`: coverage, partial runs, stale data, old news, signal evidence, rate-limit pause/resume, cache reuse, universe fallback | not yet |
@@ -43,6 +43,13 @@ Target branch: `android-native-port` · Repository: `karakasfufu/Halley` · App 
 - A signal can only be supported by news **published** within the last 3 days (previously the analysis time was used, so an old headline analysed today could trigger a signal).
 - OpenAI analysis is user-triggered only, key stored with Android Keystore (AES-GCM), configurable monthly budget checked before each request, real request cost recorded even if nothing usable is returned, error messages redacted.
 
+### Hazır fırsatlar (port of Python `ready.py`)
+- At the end of every scan the latest settled session is searched for plans whose condition is **already met at the close**: confirmed breakout above the 20-day high, price already in the EMA20 pullback zone, support bounce already started, or (news plans) buy at price.
+- **Haberli**: fresh positive news (score ≥ 1.5), technical score ≥ 5/10. **Yalnız teknik**: no recent news, uptrend, technical score ≥ 7/10. Both: TP1 risk/reward ≥ 1:2, stop ≤ 15%, risk level not high, data/liquidity gates. At most 5 each; never padded.
+- Maximum entry (≤ entry + 0.3 ATR, TP1 R/R still ≥ 1:1.5), entry band, horizon estimate, reasons; overall score 0–100 shown as information only (Python's 5-year test: no TP1 predictive power).
+- Each pick is stored (`ready_picks`) and recorded as a virtual trade valid for the next session only, with its own strategy version (`halley-android-ready-news-v1` / `-tech-v1`) so its performance is measured separately. Shown on the Panel.
+- Ported from Python `prices.py`: KAP codes with no Yahoo price at all (usually not traded) are remembered and retried weekly; they no longer count as failures, and coverage is measured on the tradable universe.
+
 ### Trade plans, virtual portfolio, performance
 - Trade plan engine (breakout / pullback / support scenarios, R/R, risk points, liquidity and data gates).
 - Virtual trades: limit and confirmed-breakout entries, expiry, TP1 half exit, breakeven stop, TP2, time exit, gap-aware stops, **conservative same-candle handling (stop first)**, 0.30% round-trip cost.
@@ -62,12 +69,13 @@ Target branch: `android-native-port` · Repository: `karakasfufu/Halley` · App 
 
 ## Known issues and not yet verified on a device
 
-- **No physical-device run yet.** First launch, migrations from an installed older build, notifications, Keystore behaviour, edge-to-edge layout on Samsung S24 Ultra and small screens must be checked manually.
+- **Only one short device run so far (see below).** Notifications, Keystore behaviour, migration from an installed older build, migrations from an installed older build, notifications, Keystore behaviour, edge-to-edge layout on Samsung S24 Ultra and small screens must be checked manually.
 - WorkManager timing after app close, reboot, battery saver and force-stop is OS-controlled and unverified. Force-stop cancels scheduled work until the app is opened again.
 - Yahoo's chart endpoint is unofficial; throttling, schema changes or regional blocking can stop scans. KAP endpoints may change without notice.
 - Religious-holiday closures for 2027 are not encoded (neither in Python); a warning is shown for dates after 2026.
 - RSS/KAP parsing and Yahoo responses are tested with recorded samples only, not against the live services in CI.
-- Trade plans and virtual signals require AI news analysis (user's OpenAI key); without it no plan/signal is created by design.
+- News-backed plans and signals require AI news analysis (user's OpenAI key). Technical-only ready picks work without it; their thresholds come from Python and are not yet validated on Android data.
+- First device run (2026-12-06, user's phone): app installed and opened, full scan ran (630/761 analysed, 131 KAP codes without data), completion notification arrived, Panel showed no recommendations. That feedback led to the ready-pick port and the no-price handling above; that version has not run on a device yet.
 - The SMA 20/50 backtest in the stock detail is a generic baseline, not the Python KAP event pilot.
 - Strategy-level parity (trade plan, regime gates, Python event backtest) is not fixture-tested yet; only indicators and data checks are.
 

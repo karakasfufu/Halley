@@ -10,17 +10,21 @@ import org.json.JSONObject
 object PredictionSnapshotFactory {
     /** Bump whenever signal rules change so performance can be segmented by strategy version. */
     const val STRATEGY_VERSION = "halley-android-tradeplan-v2"
+    /** "Hazır fırsat" picks are measured separately from the news-signal strategy (as in Python). */
+    const val READY_NEWS_VERSION = "halley-android-ready-news-v1"
+    const val READY_TECH_VERSION = "halley-android-ready-tech-v1"
 
     fun create(
         tradeId: String,
         analysis: TechnicalSnapshot,
         bar: DailyBar,
-        news: NewsAnalysisEntity,
+        news: NewsAnalysisEntity?,
         newsItem: NewsItemEntity? = null,
         scenario: EntryScenario,
         regime: MarketRegimeEntity?,
         fetchedAtMillis: Long,
-        capturedAtMillis: Long
+        capturedAtMillis: Long,
+        strategyVersion: String = STRATEGY_VERSION
     ): PredictionSnapshotEntity {
         val technical = JSONObject()
             .put("ticker", analysis.ticker)
@@ -86,7 +90,7 @@ object PredictionSnapshotFactory {
                 .put("summary", it.summary)
         } ?: JSONObject().put("available", false)
 
-        val newsJson = JSONObject()
+        val newsJson = if (news == null) JSONObject().put("available", false).put("note", "Yalnız teknik fırsat; haber desteği yok") else JSONObject()
             .put("newsId", news.newsId)
             .put("ticker", news.ticker)
             .put("direction", news.direction)
@@ -123,7 +127,7 @@ object PredictionSnapshotFactory {
             ticker = analysis.ticker,
             signalDate = analysis.asOf,
             capturedAtMillis = capturedAtMillis,
-            strategyVersion = STRATEGY_VERSION,
+            strategyVersion = strategyVersion,
             priceDate = bar.date,
             priceOpen = bar.open,
             priceHigh = bar.high,
@@ -132,7 +136,7 @@ object PredictionSnapshotFactory {
             priceVolume = bar.volume,
             technicalJson = technical.toString(),
             regimeJson = regimeJson.toString(),
-            newsAnalysisId = news.id,
+            newsAnalysisId = news?.id ?: "",
             newsJson = newsJson.toString(),
             planJson = planJson.toString(),
             dataSource = "Yahoo Finance chart endpoint",

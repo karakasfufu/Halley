@@ -88,6 +88,8 @@ class HalleyViewModel(application: Application) : AndroidViewModel(application) 
         .catch { emit(emptyList()) }.stateIn(viewModelScope, sharing, emptyList())
     val appEvents: StateFlow<List<AppEventEntity>> = db.appEventDao().observeLatest(150)
         .catch { emit(emptyList()) }.stateIn(viewModelScope, sharing, emptyList())
+    val readyPicks: StateFlow<List<ReadyPickEntity>> = db.readyPickDao().observeLatest()
+        .catch { emit(emptyList()) }.stateIn(viewModelScope, sharing, emptyList())
     val universeCount: StateFlow<Int> = db.trackedTickerDao().observeCount()
         .catch { emit(0) }.stateIn(viewModelScope, sharing, 0)
 

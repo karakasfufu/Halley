@@ -195,9 +195,27 @@ object TradePlanEngine {
             if (t.trend == "Düşüş") listOf("Trend düşüşte; destek kırılabilir.") else emptyList(), 5)
     }
 
-    fun create(t: TechnicalSnapshot?, news: TradeNewsContext): TradePlanResult {
-        if (t == null) return TradePlanResult(false, "Teknik veri yok (en az 30 günlük fiyat gerekir).",
-            null, null, null, null, null, emptyList(), emptyList(), null)
+    /** Entry scenarios (breakout, pullback, support) independent of news; empty without ATR. */
+    fun scenarios(t: TechnicalSnapshot): List<EntryScenario> =
+        if (t.atr14 != null && t.atr14 > 0.0) listOf(breakout(t), pullback(t), bounce(t)) else emptyList()
+
+    /** TP1/TP2 for an entry and risk distance, using the same resistance levels as the scenarios. */
+    fun targetsFor(t: TechnicalSnapshot, entry: Double, risk: Double): DoubleArray =
+        targetLevels(entry, risk, t.atr14 ?: (entry * 0.02), levels(t).filter { it.price > entry })
+
+    /** Risk level label ("düşük" / "orta" / "yüksek") for a list of risk lines. */
+    fun riskLevelOf(risks: List<String>): String = riskLevel(riskPoints(risks))
+
+    /** Hard data/liquidity gate shared by every plan type; null means the stock may get a plan. */
+    fun dataGuard(t: TechnicalSnapshot): String? = when {
+        t.criticalDataIssue -> "Kritik fiyat/veri sorunu var; SL/TP senaryosu engellendi."
+        t.turnoverTl != null && t.turnoverTl < LIQ_MIN_TL -> "Ortalama günlük işlem hacmi 2 milyon TL altında; likidite yetersiz."
+        t.atr14 == null || t.atr14 <= 0.0 -> "ATR hesaplanamadı; zarar durdur seviyesi belirlenemez."
+        else -> null
+    }
+
+    /** Technical and news risk lines (without the plan's own risk/reward line). */
+    fun baseRisks(t: TechnicalSnapshot, news: TradeNewsContext): MutableList<String> {
         val risks = mutableListOf<String>()
         if (t.atrPercent != null && t.atrPercent >= 5.0) risks += "Yüksek oynaklık: günlük ATR %.1f%%".format(t.atrPercent)
         if (t.rsi14 != null && t.rsi14 >= 70.0) risks += "RSI %.0f: aşırı alım bölgesi.".format(t.rsi14)
@@ -214,6 +232,13 @@ object TradePlanEngine {
         risks += news.eventRisks
         if (news.macroRisk != null) risks += news.macroRisk
         risks += t.dataWarnings
+        return risks
+    }
+
+    fun create(t: TechnicalSnapshot?, news: TradeNewsContext): TradePlanResult {
+        if (t == null) return TradePlanResult(false, "Teknik veri yok (en az 30 günlük fiyat gerekir).",
+            null, null, null, null, null, emptyList(), emptyList(), null)
+        val risks = baseRisks(t, news)
 
         fun blocked(reason: String) = TradePlanResult(false, reason, null, null, null, null,
             riskLevel(riskPoints(risks)), risks, emptyList(), null)
@@ -238,8 +263,7 @@ object TradePlanEngine {
         else if (rr != null && rr < MIN_RR) risks += "Risk/getiri zayıf (1:%.1f).".format(rr)
         if (news.dividendYieldPercent != null && news.dividendYieldPercent >= 0.5 * ((entry - sl) / entry * 100.0))
             risks += "Temettü düşüşü zarar durdur seviyesini tetikleyebilir."
-        val scenarios = if (atr != null && atr > 0.0)
-            listOf(breakout(t), pullback(t), bounce(t)) else emptyList()
+        val scenarios = scenarios(t)
         val usable = scenarios.filter { it.quality != "elverişsiz" && it.quality != "uygulanamaz" }
         val best = usable.maxWithOrNull(compareBy<EntryScenario> { it.riskReward1 }.thenByDescending { -kotlin.math.abs(it.entry / entry - 1.0) })
         return TradePlanResult(

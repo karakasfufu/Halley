@@ -97,6 +97,7 @@ fun DashboardScreen(vm: HalleyViewModel, onNavigate: (MainTab) -> Unit, onOpenPo
     val universe by vm.universeCount.collectAsState()
     val online by vm.online.collectAsState()
     val ai by vm.ai.collectAsState()
+    val picks by vm.readyPicks.collectAsState()
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = listPadding, verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
@@ -117,6 +118,7 @@ fun DashboardScreen(vm: HalleyViewModel, onNavigate: (MainTab) -> Unit, onOpenPo
                 Triple("Veri uyarısı", "$critical", if (critical > 0) HalleyColors.Warning else HalleyColors.TextPrimary)
             )
         }
+        readyPicksSection(picks, regime, run, vm::openStock)
         item {
             SectionTitle("Piyasa rejimi")
             HalleyCard {
@@ -357,5 +359,68 @@ fun NewsScreen(vm: HalleyViewModel) {
                 }
             }
         }
+    }
+}
+
+
+/** "Hazır fırsatlar": plans whose condition is already met at the close (see ReadyOpportunities). */
+fun androidx.compose.foundation.lazy.LazyListScope.readyPicksSection(
+    picks: List<ReadyPickEntity>,
+    regime: MarketRegimeEntity?,
+    run: ScanRunEntity?,
+    onOpen: (String) -> Unit
+) {
+    val session = MarketDataGuard.latestSettledSession(System.currentTimeMillis()).toString()
+    val day = picks.firstOrNull()?.signalDay
+    item {
+        SectionTitle("Hazır fırsatlar")
+        if (picks.isEmpty()) {
+            HalleyCard {
+                Text(if (run?.finishedAtMillis != null) "Son taramada koşulu sağlanan hisse çıkmadı" else "Tarama bitince hesaplanır",
+                    color = HalleyColors.TextPrimary, fontWeight = FontWeight.SemiBold)
+                NoticeText("Burada yalnız bugünkü kapanışta koşulu zaten sağlanmış planlar listelenir: kırılım gerçekleşmiş, " +
+                    "geri çekilme bölgesinde ya da destekten tepki başlamış, risk/getirisi en az 1:2. Uygun hisse yoksa liste " +
+                    "zorla doldurulmaz. Haberli fırsatlar için Haberler'den AI analizi gerekir; yalnız teknik fırsatlar haber olmadan seçilir.")
+            }
+        } else {
+            val old = day != null && day < session
+            NoticeText(
+                (if (old) "Bu liste $day tarihli; son taramada yeni liste oluşmadı. " else "Sinyal günü $day · ertesi seans açılışı için. ") +
+                    "Yatırım tavsiyesi değildir; emir gönderilmez.",
+                if (old) HalleyColors.Warning else HalleyColors.TextMuted
+            )
+            if (regime?.trend == "düşüş") {
+                NoticeText("Piyasa rejimi düşüşte: fırsatların başarısı genel piyasaya bağlı, temkinli ol.", HalleyColors.Warning)
+            }
+        }
+    }
+    items(picks, key = { "ready_${it.id}" }) { pick -> ReadyPickCard(pick) { onOpen(pick.ticker) } }
+}
+
+@Composable
+fun ReadyPickCard(pick: ReadyPickEntity, onClick: () -> Unit) {
+    val tech = pick.source == ReadyOpportunities.SOURCE_TECH
+    HalleyCard(onClick = onClick) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.weight(1f)) {
+                Text(pick.ticker, color = HalleyColors.TextPrimary, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                if (pick.companyName.isNotBlank()) {
+                    Text(pick.companyName, color = HalleyColors.TextMuted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            Pill(if (tech) "Yalnız teknik" else "Haberli", if (tech) HalleyColors.Secondary else HalleyColors.Positive)
+        }
+        Text("${pick.scenarioName} · risk ${pick.riskLevel} · teknik ${pick.techScore}/10" +
+                (pick.newsScore?.let { " · haber " + fmt(it) } ?: ""),
+            color = when (pick.riskLevel) { "düşük" -> HalleyColors.Positive; "orta" -> HalleyColors.Warning; else -> HalleyColors.Negative },
+            fontSize = 12.sp)
+        KeyValue("Giriş (son kapanış)", fmt(pick.entry) + " TL")
+        KeyValue("Azami giriş", fmt(pick.maxEntry) + " TL")
+        KeyValue("Zarar durdur", fmt(pick.stopLoss) + " TL (" + fmtSigned((pick.stopLoss / pick.entry - 1) * 100, 1) + ")", HalleyColors.Negative)
+        KeyValue("Hedef 1", fmt(pick.takeProfit1) + " TL (" + fmtSigned((pick.takeProfit1 / pick.entry - 1) * 100, 1) + ")", HalleyColors.Positive)
+        KeyValue("Hedef 2", fmt(pick.takeProfit2) + " TL (" + fmtSigned((pick.takeProfit2 / pick.entry - 1) * 100, 1) + ")", HalleyColors.Positive)
+        KeyValue("Risk/getiri · vade", "1:" + fmt(pick.riskReward1, 1) + " · ${pick.horizonLow}–${pick.horizonHigh} gün")
+        NoticeText(pick.reason, HalleyColors.TextSecondary)
+        NoticeText("Genel puan ${pick.overallScore}/100 (yalnız bilgi; sıralamayı etkilemez). Açılış azami girişin üstündeyse alım önerilmez.")
     }
 }

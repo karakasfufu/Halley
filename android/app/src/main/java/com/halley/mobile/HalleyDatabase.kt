@@ -211,7 +211,9 @@ data class ScanRunEntity(
     val signalCount: Int,
     val benchmarkDate: String?,
     val nextOffset: Int,
-    val message: String
+    val message: String,
+    /** KAP codes with no Yahoo price (not traded); excluded from coverage and retried weekly. */
+    @ColumnInfo(defaultValue = "0") val noPriceCount: Int = 0
 )
 
 /** Extension (not a member) so Room never mistakes it for a column. */
@@ -234,6 +236,82 @@ data class AppEventEntity(
     val source: String,
     val message: String
 )
+
+/** "Hazır fırsat" selected at the end of a scan (see ReadyOpportunities). */
+@Entity(tableName = "ready_picks", indices = [Index(value = ["signalDay"])])
+data class ReadyPickEntity(
+    @androidx.room.PrimaryKey val id: String,
+    val runId: String,
+    val createdAtMillis: Long,
+    val signalDay: String,
+    val ticker: String,
+    val companyName: String,
+    val source: String,
+    val scenarioType: String,
+    val scenarioName: String,
+    val rank: Int,
+    val lastClose: Double,
+    val entry: Double,
+    val entryLow: Double,
+    val maxEntry: Double,
+    val stopLoss: Double,
+    val takeProfit1: Double,
+    val takeProfit2: Double,
+    val riskReward1: Double,
+    val horizonLow: Int,
+    val horizonHigh: Int,
+    val techScore: Int,
+    val newsScore: Double?,
+    val riskLevel: String,
+    val risks: String,
+    val reason: String,
+    val overallScore: Int,
+    val paperTradeId: String?
+)
+
+/** A KAP code Yahoo has no prices for (usually not traded on the exchange). */
+@Entity(tableName = "no_price_tickers")
+data class NoPriceTickerEntity(
+    @androidx.room.PrimaryKey val ticker: String,
+    val markedAtMillis: Long
+)
+
+@Dao
+abstract class ReadyPickDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    abstract suspend fun insertAll(rows: List<ReadyPickEntity>)
+
+    @Query("DELETE FROM ready_picks WHERE signalDay = :day")
+    abstract suspend fun deleteDay(day: String)
+
+    /** Re-running a scan for the same session replaces that session's list instead of mixing two runs. */
+    @androidx.room.Transaction
+    open suspend fun replaceDay(day: String, rows: List<ReadyPickEntity>) {
+        deleteDay(day)
+        if (rows.isNotEmpty()) insertAll(rows)
+    }
+
+    @Query("SELECT * FROM ready_picks WHERE signalDay = (SELECT MAX(signalDay) FROM ready_picks) ORDER BY source ASC, rank ASC")
+    abstract fun observeLatest(): Flow<List<ReadyPickEntity>>
+
+    @Query("SELECT * FROM ready_picks WHERE signalDay = :day ORDER BY source ASC, rank ASC")
+    abstract suspend fun forDay(day: String): List<ReadyPickEntity>
+
+    @Query("DELETE FROM ready_picks WHERE signalDay < :cutoff")
+    abstract suspend fun deleteOlderThan(cutoff: String)
+}
+
+@Dao
+interface NoPriceTickerDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun mark(row: NoPriceTickerEntity)
+
+    @Query("SELECT * FROM no_price_tickers")
+    suspend fun all(): List<NoPriceTickerEntity>
+
+    @Query("DELETE FROM no_price_tickers WHERE ticker = :ticker")
+    suspend fun clear(ticker: String)
+}
 
 data class FreshNewsAnalysis(
     @androidx.room.Embedded val analysis: NewsAnalysisEntity,
@@ -490,8 +568,8 @@ interface TechnicalSnapshotDao {
 }
 
 @Database(
-    entities = [DailyPriceEntity::class, TechnicalSnapshotEntity::class, MarketRegimeEntity::class, TrackedTickerEntity::class, NewsItemEntity::class, NewsAnalysisEntity::class, TradeJournalEntity::class, PaperTradeEntity::class, PaperTradeEventEntity::class, PredictionSnapshotEntity::class, ScanRunEntity::class, AppEventEntity::class],
-    version = 12,
+    entities = [DailyPriceEntity::class, TechnicalSnapshotEntity::class, MarketRegimeEntity::class, TrackedTickerEntity::class, NewsItemEntity::class, NewsAnalysisEntity::class, TradeJournalEntity::class, PaperTradeEntity::class, PaperTradeEventEntity::class, PredictionSnapshotEntity::class, ScanRunEntity::class, AppEventEntity::class, ReadyPickEntity::class, NoPriceTickerEntity::class],
+    version = 13,
     exportSchema = false
 )
 abstract class HalleyDatabase : RoomDatabase() {
@@ -507,6 +585,8 @@ abstract class HalleyDatabase : RoomDatabase() {
     abstract fun predictionSnapshotDao(): PredictionSnapshotDao
     abstract fun scanRunDao(): ScanRunDao
     abstract fun appEventDao(): AppEventDao
+    abstract fun readyPickDao(): ReadyPickDao
+    abstract fun noPriceTickerDao(): NoPriceTickerDao
 
     companion object {
         @Volatile private var INSTANCE: HalleyDatabase? = null
@@ -748,9 +828,46 @@ abstract class HalleyDatabase : RoomDatabase() {
             }
         }
 
+        internal val MIGRATION_12_13 = object : Migration(12, 13) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE scan_runs ADD COLUMN noPriceCount INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("""CREATE TABLE IF NOT EXISTS ready_picks (
+                    id TEXT NOT NULL PRIMARY KEY,
+                    runId TEXT NOT NULL,
+                    createdAtMillis INTEGER NOT NULL,
+                    signalDay TEXT NOT NULL,
+                    ticker TEXT NOT NULL,
+                    companyName TEXT NOT NULL,
+                    source TEXT NOT NULL,
+                    scenarioType TEXT NOT NULL,
+                    scenarioName TEXT NOT NULL,
+                    rank INTEGER NOT NULL,
+                    lastClose REAL NOT NULL,
+                    entry REAL NOT NULL,
+                    entryLow REAL NOT NULL,
+                    maxEntry REAL NOT NULL,
+                    stopLoss REAL NOT NULL,
+                    takeProfit1 REAL NOT NULL,
+                    takeProfit2 REAL NOT NULL,
+                    riskReward1 REAL NOT NULL,
+                    horizonLow INTEGER NOT NULL,
+                    horizonHigh INTEGER NOT NULL,
+                    techScore INTEGER NOT NULL,
+                    newsScore REAL,
+                    riskLevel TEXT NOT NULL,
+                    risks TEXT NOT NULL,
+                    reason TEXT NOT NULL,
+                    overallScore INTEGER NOT NULL,
+                    paperTradeId TEXT
+                )""")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_ready_picks_signalDay ON ready_picks(signalDay)")
+                db.execSQL("CREATE TABLE IF NOT EXISTS no_price_tickers (ticker TEXT NOT NULL PRIMARY KEY, markedAtMillis INTEGER NOT NULL)")
+            }
+        }
+
         val ALL_MIGRATIONS: Array<Migration> = arrayOf(
             MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6,
-            MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12
+            MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13
         )
 
         /**

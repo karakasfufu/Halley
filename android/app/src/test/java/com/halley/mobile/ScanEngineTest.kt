@@ -49,11 +49,16 @@ class ScanEngineTest {
             DailyBar(day.toString(), close - 0.2, close + 1.0, close - 1.0, close, 150_000L + index * 100L)
         }
 
-    private class FakePrices(val data: Map<String, List<DailyBar>>, val rateLimitOn: String? = null) : PriceSource {
+    private class FakePrices(
+        val data: Map<String, List<DailyBar>>,
+        val rateLimitOn: String? = null,
+        val networkErrorOn: Set<String> = emptySet()
+    ) : PriceSource {
         val calls = mutableListOf<Pair<String, String>>()
         override suspend fun dailyBars(ticker: String, range: String): List<DailyBar> {
             calls += ticker to range
             if (ticker == rateLimitOn) throw RateLimitedException("429")
+            if (ticker in networkErrorOn) throw java.io.IOException("timeout")
             return data[ticker] ?: throw SymbolUnavailableException("yok")
         }
     }
@@ -104,15 +109,67 @@ class ScanEngineTest {
     }
 
     @Test
-    fun missingSymbolsMakeTheRunPartialInsteadOfComplete() = runBlocking {
+    fun downloadErrorsMakeTheRunPartialInsteadOfComplete() = runBlocking {
         val tickers = listOf("AAAA", "BBBB", "CCCC", "DDDD")
-        val data = mapOf("AAAA" to risingBars(sessionDay), "XU100" to risingBars(sessionDay, 300))
-        val run = runToEnd(engine(FakePrices(data), FakeInputs(universe(*tickers.toTypedArray()))))
+        val data = tickers.associateWith { risingBars(sessionDay) } + ("XU100" to risingBars(sessionDay, 300))
+        val prices = FakePrices(data, networkErrorOn = setOf("BBBB", "CCCC", "DDDD"))
+        val run = runToEnd(engine(prices, FakeInputs(universe(*tickers.toTypedArray()))))
         assertEquals(ScanRunStatus.PARTIAL, run.status)
         assertEquals(4, run.processedCount)
         assertEquals(1, run.analyzedCount)
         assertEquals(3, run.failedCount)
+        assertEquals(0, run.noPriceCount)
         assertTrue(run.message.contains("KISMİ"))
+    }
+
+    @Test
+    fun codesWithoutAnyYahooPriceAreExcludedFromCoverageAndSkippedNextTime() = runBlocking {
+        val tickers = listOf("AAAA", "BBBB", "CCCC", "DDDD")
+        val data = mapOf("AAAA" to risingBars(sessionDay), "XU100" to risingBars(sessionDay, 300))
+        val run = runToEnd(engine(FakePrices(data), FakeInputs(universe(*tickers.toTypedArray()))))
+        assertEquals(3, run.noPriceCount)
+        assertEquals(0, run.failedCount)
+        assertEquals(ScanRunStatus.COMPLETED, run.status)
+        assertTrue(run.message.contains("fiyatı yok"))
+        // Second scan within a week: the no-price codes are not requested again.
+        val second = FakePrices(data)
+        val again = runToEnd(engine(second, FakeInputs(universe(*tickers.toTypedArray()))))
+        assertEquals(3, again.noPriceCount)
+        assertTrue(second.calls.none { it.first in setOf("BBBB", "CCCC", "DDDD") })
+    }
+
+    /** Rising series whose last candle closes above the previous 20-day high on strong volume. */
+    private fun breakoutBars(end: LocalDate): List<DailyBar> {
+        val bars = risingBars(end).toMutableList()
+        val prev = bars[bars.size - 2]
+        val open = prev.close + 0.5
+        val close = prev.close + 3.0
+        bars[bars.lastIndex] = DailyBar(bars.last().date, open, close + 0.3, open - 0.3, close, prev.volume * 3)
+        return bars
+    }
+
+    @Test
+    fun scanFinishSelectsTechnicalReadyPickAndRecordsItSeparately() = runBlocking {
+        val bars = breakoutBars(sessionDay)
+        val benchmark = risingBars(sessionDay, 300)
+        val analysis = TechnicalAnalysis.analyze("AAAA", bars, benchmark, sessionDay)!!
+        val expected = ReadyOpportunities.buildTech(analysis, bars)
+        assertNotNull("fixture should qualify: ${expected.reason} (teknik ${expected.tech})", expected.pick)
+        val run = runToEnd(engine(FakePrices(mapOf("AAAA" to bars, "XU100" to benchmark)), FakeInputs(universe("AAAA"))))
+        assertTrue(run.message, run.message.contains("1 teknik hazır fırsat"))
+        val pick = db.readyPickDao().forDay(sessionDay.toString()).single()
+        assertEquals("AAAA", pick.ticker)
+        assertEquals(ReadyOpportunities.SOURCE_TECH, pick.source)
+        assertEquals("kirilim_teyitli", pick.scenarioType)
+        assertTrue(pick.stopLoss < pick.entry && pick.entry <= pick.maxEntry && pick.maxEntry < pick.takeProfit1)
+        assertTrue(pick.riskReward1 >= 2.0 - 1e-9)
+        val trade = db.paperTradeDao().allHistory().single()
+        assertEquals(pick.paperTradeId, trade.id)
+        assertEquals(PredictionSnapshotFactory.READY_TECH_VERSION, db.predictionSnapshotDao().forTrade(trade.id)!!.strategyVersion)
+        // Re-running the same session replaces the list instead of duplicating picks or trades.
+        runToEnd(engine(FakePrices(mapOf("AAAA" to bars, "XU100" to benchmark)), FakeInputs(universe("AAAA"))))
+        assertEquals(1, db.readyPickDao().forDay(sessionDay.toString()).size)
+        assertEquals(1, db.paperTradeDao().allHistory().size)
     }
 
     @Test
@@ -132,7 +189,9 @@ class ScanEngineTest {
         seedPositiveNews("AAAA", now - TimeUnit.DAYS.toMillis(10))
         val run = runToEnd(engine(FakePrices(data), FakeInputs(universe("AAAA"))))
         assertEquals(0, run.signalCount)
-        assertTrue(db.paperTradeDao().allHistory().isEmpty())
+        // A technical-only ready pick ("_hazir") may still appear; no NEWS signal may.
+        assertTrue(db.paperTradeDao().allHistory().none { !it.id.endsWith("_hazir") })
+        assertTrue(db.readyPickDao().forDay(sessionDay.toString()).none { it.source == ReadyOpportunities.SOURCE_NEWS })
     }
 
     @Test
