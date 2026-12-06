@@ -125,7 +125,7 @@ object PaperTradeEvaluator {
             val o = open(bar)
             if (j == 0 && limitDay) {
                 if (l <= stop) {
-                    legs += PaperExitLeg(1.0, stop, "SL (alış günü)")
+                    legs += PaperExitLeg(1.0, min(o, stop), "SL (alış günü)")
                     break
                 }
                 continue
@@ -208,7 +208,7 @@ object PaperTradeEvaluator {
         }
 
         val gross = legs.sumOf { it.fraction * (it.price / entry - 1.0) } * 100.0
-        val risk = record.plannedEntry - record.stopLoss
+        val risk = entry - record.stopLoss
         val r = if (risk > 0.0) legs.sumOf { it.fraction * (it.price - entry) } / risk -
             (totalCostPercent / 100.0) * entry / risk else null
         val finalReason = legs.lastOrNull()?.reason.orEmpty()
