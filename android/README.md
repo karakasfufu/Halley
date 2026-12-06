@@ -31,8 +31,9 @@ To install the CI build: download the artifact from the workflow run, unzip, the
 | `PaperTradeEvaluator.kt`, `PaperTradePerformance.kt` | Virtual-trade lifecycle and performance report |
 | `PredictionSnapshot.kt` | Immutable signal evidence |
 | `NewsFeedClient.kt`, `KapDisclosureClient.kt`, `TickerMatcher.kt` | RSS/KAP ingestion and ticker matching |
+| `KeywordNewsAnalyzer.kt`, `TickerNewsCheck.kt` | Free keyword news analysis, per-stock news check, news tone + advice |
 | `OpenAiNewsAnalyzer.kt`, `NewsAiService.kt`, `AppSettings.kt`, `ApiKeyStore.kt` | User-triggered AI analysis, budget, encrypted key |
-| `HalleyDatabase.kt` | Room schema v12, migrations, append-only triggers |
+| `HalleyDatabase.kt` | Room schema v14, migrations, append-only triggers |
 | `HalleyViewModel.kt`, `Screens*.kt`, `UiComponents.kt`, `MainActivity.kt` | Compose UI |
 
 ## Python parity fixtures
@@ -50,6 +51,6 @@ python android/tools/generate_python_parity_fixtures.py
 - Never generate a fresh signal from stale, unsettled, inconsistent or critical price data.
 - News supports a signal only if it was published within the last three days.
 - Prediction evidence and lifecycle events are append-only (enforced by SQLite triggers).
-- AI analysis runs only when the user asks, within a monthly budget; the key is encrypted with Android Keystore.
+- Keyword news analysis is free and offline; AI analysis runs only when the user asks, within a monthly budget; the key is encrypted with Android Keystore.
 - No broker integration, no real-money execution, no automatic orders. Past or virtual performance is not a
   guarantee of future returns.

@@ -2,6 +2,7 @@
 
 package com.halley.mobile
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.padding
@@ -98,6 +99,7 @@ fun DashboardScreen(vm: HalleyViewModel, onNavigate: (MainTab) -> Unit, onOpenPo
     val online by vm.online.collectAsState()
     val ai by vm.ai.collectAsState()
     val picks by vm.readyPicks.collectAsState()
+    val newsChecks by vm.newsChecks.collectAsState()
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = listPadding, verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
@@ -118,7 +120,7 @@ fun DashboardScreen(vm: HalleyViewModel, onNavigate: (MainTab) -> Unit, onOpenPo
                 Triple("Veri uyarısı", "$critical", if (critical > 0) HalleyColors.Warning else HalleyColors.TextPrimary)
             )
         }
-        readyPicksSection(picks, regime, run, vm::openStock)
+        readyPicksSection(picks, regime, run, newsChecks, vm::checkNews, vm::openStock)
         item {
             SectionTitle("Piyasa rejimi")
             HalleyCard {
@@ -160,7 +162,9 @@ fun DashboardScreen(vm: HalleyViewModel, onNavigate: (MainTab) -> Unit, onOpenPo
         item {
             SectionTitle("Haber analizi")
             HalleyCard {
-                Text("AI analizi yalnızca sen başlattığında çalışır.", color = HalleyColors.TextPrimary, fontSize = 13.sp)
+                Text("Haberler her taramada ücretsiz kural tabanlı analizden geçer (anahtar ifade sözlüğü, API anahtarı gerekmez).",
+                    color = HalleyColors.TextPrimary, fontSize = 13.sp)
+                NoticeText("İstersen AI analizi daha ayrıntılı okur; yalnızca sen başlattığında çalışır ve sonucu kural tabanlı sonucun yerine geçer.")
                 NoticeText("Bu ay ≈ ${String.format(Locale.US, "%.3f", ai.monthSpendUsd)} $ / ${String.format(Locale.US, "%.2f", ai.budgetUsd)} $ sınır" +
                     if (!ai.hasKey) " · API anahtarı ayarlı değil" else "")
                 ai.lastMessage?.let { NoticeText(it, HalleyColors.TextSecondary) }
@@ -318,7 +322,7 @@ fun NewsScreen(vm: HalleyViewModel) {
         item {
             HalleyCard {
                 Text("Kaynaklar: KAP bildirimleri + 6 ekonomi RSS akışı", color = HalleyColors.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                NoticeText("Haberler her taramanın başında yenilenir. Yalnız son 3 günde yayımlanan haberler yeni sanal sinyale katkı verebilir.")
+                NoticeText("Haberler her taramanın başında yenilenir ve ücretsiz kural tabanlı analizden geçer. AI analizi isteğe bağlıdır ve aynı haber için kural sonucunun yerine geçer. Yalnız son 3 günde yayımlanan haberler yeni sanal sinyale katkı verebilir.")
                 ai.lastMessage?.let { NoticeText(it, HalleyColors.TextSecondary) }
                 Button(onClick = vm::analyzeNews, enabled = !ai.running, modifier = Modifier.fillMaxWidth()) {
                     Icon(Icons.Outlined.AutoAwesome, contentDescription = null); Spacer(Modifier.width(6.dp))
@@ -353,9 +357,10 @@ fun NewsScreen(vm: HalleyViewModel) {
                 if (item.summary.isNotBlank()) Text(item.summary, color = HalleyColors.TextSecondary, fontSize = 12.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
                 impacts.forEach { impact ->
                     val label = when (impact.direction) { 1 -> "Olumlu"; -1 -> "Olumsuz"; else -> "Nötr" }
-                    Text("AI · ${impact.ticker}: $label · etki ${impact.impact}/5 · güven ${fmt(impact.confidence * 100, 0, "%")} · skor ${fmt(impact.score)}",
+                    val kural = impact.method == KeywordNewsAnalyzer.METHOD
+                    Text("${if (kural) "Kural" else "AI"} · ${impact.ticker}: $label · etki ${impact.impact}/5 · güven ${fmt(impact.confidence * 100, 0, "%")} · skor ${fmt(impact.score)}",
                         color = valueColor(impact.direction.toDouble()), fontSize = 11.sp)
-                    if (impact.summary.isNotBlank()) NoticeText(impact.summary)
+                    if (kural) NoticeText(impact.reason) else if (impact.summary.isNotBlank()) NoticeText(impact.summary)
                 }
             }
         }
@@ -368,6 +373,8 @@ fun androidx.compose.foundation.lazy.LazyListScope.readyPicksSection(
     picks: List<ReadyPickEntity>,
     regime: MarketRegimeEntity?,
     run: ScanRunEntity?,
+    newsChecks: Map<String, NewsCheckState>,
+    onCheckNews: (String) -> Unit,
     onOpen: (String) -> Unit
 ) {
     val session = MarketDataGuard.latestSettledSession(System.currentTimeMillis()).toString()
@@ -380,7 +387,8 @@ fun androidx.compose.foundation.lazy.LazyListScope.readyPicksSection(
                     color = HalleyColors.TextPrimary, fontWeight = FontWeight.SemiBold)
                 NoticeText("Burada yalnız bugünkü kapanışta koşulu zaten sağlanmış planlar listelenir: kırılım gerçekleşmiş, " +
                     "geri çekilme bölgesinde ya da destekten tepki başlamış, risk/getirisi en az 1:2. Uygun hisse yoksa liste " +
-                    "zorla doldurulmaz. Haberli fırsatlar için Haberler'den AI analizi gerekir; yalnız teknik fırsatlar haber olmadan seçilir.")
+                    "zorla doldurulmaz. Haberli fırsatlar taramada ücretsiz kural tabanlı haber analiziyle (ya da isteğe bağlı AI ile) seçilir; " +
+                    "yalnız teknik fırsatlarda karttaki \"Haberleri tara\" ile hisseye özel haber araması yapabilirsin.")
             }
         } else {
             val old = day != null && day < session
@@ -394,11 +402,13 @@ fun androidx.compose.foundation.lazy.LazyListScope.readyPicksSection(
             }
         }
     }
-    items(picks, key = { "ready_${it.id}" }) { pick -> ReadyPickCard(pick) { onOpen(pick.ticker) } }
+    items(picks, key = { "ready_${it.id}" }) { pick ->
+        ReadyPickCard(pick, newsChecks[pick.ticker], onCheckNews = { onCheckNews(pick.ticker) }) { onOpen(pick.ticker) }
+    }
 }
 
 @Composable
-fun ReadyPickCard(pick: ReadyPickEntity, onClick: () -> Unit) {
+fun ReadyPickCard(pick: ReadyPickEntity, newsCheck: NewsCheckState?, onCheckNews: () -> Unit, onClick: () -> Unit) {
     val tech = pick.source == ReadyOpportunities.SOURCE_TECH
     HalleyCard(onClick = onClick) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -422,5 +432,59 @@ fun ReadyPickCard(pick: ReadyPickEntity, onClick: () -> Unit) {
         KeyValue("Risk/getiri · vade", "1:" + fmt(pick.riskReward1, 1) + " · ${pick.horizonLow}–${pick.horizonHigh} gün")
         NoticeText(pick.reason, HalleyColors.TextSecondary)
         NoticeText("Genel puan ${pick.overallScore}/100 (yalnız bilgi; sıralamayı etkilemez). Açılış azami girişin üstündeyse alım önerilmez.")
+        NewsCheckPanel(newsCheck, hasReadyPick = true, trend = null, onCheck = onCheckNews)
     }
+}
+
+/**
+ * User-started, free news check for one stock: tone (olumlu / nötr / olumsuz), the advice that follows
+ * from tone + technical picture, and the headlines it is based on.
+ */
+@Composable
+fun NewsCheckPanel(check: NewsCheckState?, hasReadyPick: Boolean, trend: String?, onCheck: () -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    if (check == null) {
+        OutlinedButton(onClick = onCheck, modifier = Modifier.fillMaxWidth()) { Text("Haberleri tara (ücretsiz)") }
+        return
+    }
+    if (check.running) {
+        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+        NoticeText("${check.ticker} için Google Haberler ve KAP taranıyor…", HalleyColors.TextSecondary)
+        return
+    }
+    check.error?.let { NoticeText(it, HalleyColors.Negative) }
+    check.verdict?.let { v ->
+        val color = when (v.tone) {
+            NewsTone.OLUMLU -> HalleyColors.Positive
+            NewsTone.OLUMSUZ -> HalleyColors.Negative
+            NewsTone.NOTR -> HalleyColors.Warning
+            NewsTone.YOK -> HalleyColors.TextSecondary
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Pill("Haber: ${v.tone.label}", color)
+            Text("son 7 gün · ${v.positive} olumlu · ${v.negative} olumsuz · ${v.neutral} nötr",
+                color = HalleyColors.TextMuted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        NoticeText(v.explanation, HalleyColors.TextSecondary)
+        Text(NewsVerdictEngine.advice(v.tone, hasReadyPick, trend), color = color, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+    }
+    check.items.take(5).forEach { n ->
+        val label = when (n.analysis.direction) { 1 -> "Olumlu"; -1 -> "Olumsuz"; else -> "Nötr" }
+        val method = if (n.analysis.method == KeywordNewsAnalyzer.METHOD) "kural" else "AI"
+        Column(Modifier.fillMaxWidth().then(
+            if (n.url.startsWith("https://")) Modifier.clickable {
+                runCatching {
+                    context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(n.url))
+                        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                }
+            } else Modifier
+        )) {
+            Text("$label ($method) · ${n.source} · ${fmtAgo(n.publishedAtMillis)}", color = valueColor(n.analysis.direction.toDouble()),
+                fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+            Text(n.title, color = HalleyColors.TextSecondary, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+    }
+    check.note?.let { NoticeText(it) }
+    NoticeText("Kural tabanlı analiz anahtar ifadelere bakar; tutarı şirket büyüklüğüne göre tartamaz. Başlığa dokunup haberi kendin de oku. Yatırım tavsiyesi değildir.")
+    OutlinedButton(onClick = onCheck, modifier = Modifier.fillMaxWidth()) { Text("Yeniden tara") }
 }

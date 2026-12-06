@@ -77,7 +77,7 @@ fun PlansPage(vm: HalleyViewModel) {
         if (plans.loading) item { LoadingBlock("Planlar hesaplanıyor…") }
         plans.error?.let { item { ErrorBanner(it) } }
         if (!plans.loading && plans.candidates.isEmpty() && plans.error == null) {
-            item { EmptyState("Uygun plan yok", "Önce tarama yap, ardından Haberler sekmesinden eşleşen haberleri AI ile analiz et. Olumlu ve güncel haber yoksa plan üretilmez.") }
+            item { EmptyState("Uygun plan yok", "Önce tarama yap; haberler taramada ücretsiz kural tabanlı analizden geçer (istersen Haberler'den AI ile de analiz edebilirsin). Olumlu ve güncel haber yoksa plan üretilmez.") }
         }
         items(plans.candidates, key = { "plan_${it.ticker}" }) { c -> PlanCard(c) { vm.openStock(c.ticker) } }
         if (plans.blocked.isNotEmpty()) {

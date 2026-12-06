@@ -51,6 +51,17 @@ data class PlansState(
     val error: String? = null
 )
 
+/** Result of a user-started news check for one stock. */
+data class NewsCheckState(
+    val ticker: String,
+    val running: Boolean = true,
+    val verdict: NewsVerdict? = null,
+    val items: List<FreshNewsAnalysis> = emptyList(),
+    val note: String? = null,
+    val error: String? = null,
+    val checkedAtMillis: Long? = null
+)
+
 data class AiState(
     val running: Boolean = false,
     val hasKey: Boolean = false,
@@ -115,6 +126,9 @@ class HalleyViewModel(application: Application) : AndroidViewModel(application) 
 
     private val _plans = MutableStateFlow(PlansState())
     val plans: StateFlow<PlansState> = _plans.asStateFlow()
+
+    private val _newsChecks = MutableStateFlow<Map<String, NewsCheckState>>(emptyMap())
+    val newsChecks: StateFlow<Map<String, NewsCheckState>> = _newsChecks.asStateFlow()
 
     private val _dailyScanEnabled = MutableStateFlow(settings.dailyScanEnabled)
     val dailyScanEnabled: StateFlow<Boolean> = _dailyScanEnabled.asStateFlow()
@@ -245,6 +259,35 @@ class HalleyViewModel(application: Application) : AndroidViewModel(application) 
             _ai.value = _ai.value.copy(running = false, lastMessage = text)
             refreshAiState()
             loadPlans()
+        }
+    }
+
+    // ---- Manual news check (free, keyword analysis) -----------------------------------------
+
+    /** Searches Google News + KAP for [ticker], analyses with the free keyword analyzer and grades the news. */
+    fun checkNews(ticker: String) {
+        if (_newsChecks.value[ticker]?.running == true) return
+        if (!_online.value) { say("İnternet bağlantısı yok; haber taranamaz."); return }
+        _newsChecks.value = _newsChecks.value + (ticker to NewsCheckState(ticker))
+        viewModelScope.launch {
+            val now = System.currentTimeMillis()
+            val state = runCatching {
+                val result = TickerNewsCheck(db).run(ticker, now)
+                val items = withContext(Dispatchers.IO) {
+                    db.newsAnalysisDao().freshForTicker(ticker, now - NewsVerdictEngine.WINDOW_MILLIS, now, 20)
+                }
+                val note = buildString {
+                    append("${result.fetched} haber bulundu, ${result.newItems} yeni")
+                    if (result.sourceErrors.isNotEmpty()) append(" · erişilemeyen kaynak: ${result.sourceErrors.joinToString("; ")}")
+                }
+                NewsCheckState(ticker, running = false, verdict = NewsVerdictEngine.evaluate(items, now), items = items,
+                    note = note, checkedAtMillis = now)
+            }.getOrElse { NewsCheckState(ticker, running = false, error = "Haber taranamadı: ${UserMessages.forException(it)}", checkedAtMillis = now) }
+            _newsChecks.value = _newsChecks.value + (ticker to state)
+            // Refresh the open detail screen so its news section shows the new rows.
+            if (_detail.value?.ticker == ticker && state.error == null) {
+                _detail.value = _detail.value?.copy(news = state.items.filter { now - it.publishedAtMillis <= TimeUnit.DAYS.toMillis(3) }.take(5))
+            }
         }
     }
 

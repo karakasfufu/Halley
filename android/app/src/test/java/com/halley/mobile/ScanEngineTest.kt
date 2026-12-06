@@ -94,6 +94,28 @@ class ScanEngineTest {
     }
 
     @Test
+    fun fetchedNewsGetsFreeKeywordAnalysisWithoutOverwritingAi() = runBlocking {
+        seedPositiveNews("BBBB", now - TimeUnit.HOURS.toMillis(2))
+        val fresh = now - TimeUnit.HOURS.toMillis(1)
+        val news = listOf(
+            MarketNewsItem("kap:1", "AAAA: Yeni İş İlişkisi", "https://example.com/1", "KAP", fresh,
+                "Yeni İş İlişkisi · Şirketimiz ile X arasında tedarik sözleşmesi imzalandı.", listOf("AAAA")),
+            MarketNewsItem("n_BBBB", "BBBB büyük sözleşme", "https://example.com/BBBB", "KAP", fresh, "Sözleşme feshedildi", listOf("BBBB"))
+        )
+        val tickers = listOf("AAAA", "BBBB")
+        val data = tickers.associateWith { risingBars(sessionDay) } + ("XU100" to risingBars(sessionDay, 300))
+        runToEnd(engine(FakePrices(data), FakeInputs(universe(*tickers.toTypedArray()), news)))
+        val rows = db.newsAnalysisDao().latest(50).associateBy { it.id }
+        val kural = rows.getValue("kap:1_AAAA")
+        assertEquals(KeywordNewsAnalyzer.METHOD, kural.method)
+        assertEquals(1, kural.direction)
+        assertEquals(0.0, kural.estimatedUsd, 0.0)
+        // The existing AI row for the same news/ticker is kept as it was.
+        assertEquals("openai", rows.getValue("n_BBBB_BBBB").method)
+        assertEquals(4.0, rows.getValue("n_BBBB_BBBB").score, 1e-9)
+    }
+
+    @Test
     fun fullScanPersistsCoverageAndCompletes() = runBlocking {
         val tickers = listOf("AAAA", "BBBB", "CCCC")
         val data = tickers.associateWith { risingBars(sessionDay) } + ("XU100" to risingBars(sessionDay, 300))

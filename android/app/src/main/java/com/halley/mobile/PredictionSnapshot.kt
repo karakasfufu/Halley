@@ -101,6 +101,7 @@ object PredictionSnapshotFactory {
             .put("reason", news.reason)
             .put("summary", news.summary)
             .put("analyzedAtMillis", news.analyzedAtMillis)
+            .put("method", news.method)
             .put("title", nullable(newsItem?.title))
             .put("url", nullable(newsItem?.url))
             .put("source", nullable(newsItem?.source))
@@ -127,7 +128,7 @@ object PredictionSnapshotFactory {
             ticker = analysis.ticker,
             signalDate = analysis.asOf,
             capturedAtMillis = capturedAtMillis,
-            strategyVersion = strategyVersion,
+            strategyVersion = versionFor(strategyVersion, news),
             priceDate = bar.date,
             priceOpen = bar.open,
             priceHigh = bar.high,
@@ -143,6 +144,10 @@ object PredictionSnapshotFactory {
             dataFetchedAtMillis = fetchedAtMillis
         )
     }
+
+    /** Signals backed by free keyword analysis are measured separately from AI-backed ones. */
+    fun versionFor(base: String, news: NewsAnalysisEntity?): String =
+        if (news?.method == KeywordNewsAnalyzer.METHOD) "$base-kural" else base
 
     private fun nullable(value: Any?): Any = value ?: JSONObject.NULL
 }

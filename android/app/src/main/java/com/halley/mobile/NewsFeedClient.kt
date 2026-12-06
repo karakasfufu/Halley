@@ -57,6 +57,15 @@ class NewsFeedClient {
         return result.distinctBy { it.id }.sortedByDescending { it.publishedAtMillis }
     }
 
+    /** Downloads and parses one RSS/Atom feed; throws on HTTP or parse errors. */
+    fun fetchFeed(url: String, source: String): List<MarketNewsItem> {
+        val request = Request.Builder().url(url).header("User-Agent", "Mozilla/5.0 Halley Android").build()
+        http.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) error("$source HTTP ${response.code}")
+            return parseFeed(response.body?.bytes() ?: ByteArray(0), source)
+        }
+    }
+
     internal fun parseFeed(bytes: ByteArray, source: String): List<MarketNewsItem> {
         val parser = Xml.newPullParser().apply { setInput(ByteArrayInputStream(bytes), "UTF-8") }
         val items = mutableListOf<MarketNewsItem>()

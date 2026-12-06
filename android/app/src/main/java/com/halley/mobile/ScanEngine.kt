@@ -333,6 +333,9 @@ class ScanEngine(
         try {
             val news = inputs.fetchNews(db.trackedTickerDao().allTickers(), now)
             if (news.isNotEmpty()) db.newsDao().upsertAll(news.map { it.toEntity(now) })
+            // Free keyword analysis of every fetched item; an AI analysis requested later replaces it.
+            val analysed = KeywordNewsAnalyzer.analyzeAndStore(db, news, now)
+            if (analysed > 0) AppLog.info(db, SOURCE, "Kural tabanlı haber analizi: $analysed haber-hisse sonucu")
             db.newsDao().deleteOlderThan(now - TimeUnit.DAYS.toMillis(30))
         } catch (e: Exception) {
             AppLog.warn(db, SOURCE, "Haber kaynakları yenilenemedi: ${UserMessages.forException(e)}")

@@ -21,7 +21,9 @@ data class NewsAnalysisResult(
     val summary: String,
     val inputTokens: Int,
     val outputTokens: Int,
-    val estimatedUsd: Double
+    val estimatedUsd: Double,
+    /** "openai" or [KeywordNewsAnalyzer.METHOD]. */
+    val method: String = "openai"
 )
 
 class OpenAiException(message: String, val httpCode: Int) : Exception(message)

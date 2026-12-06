@@ -74,7 +74,7 @@ class DatabaseMigrationTest {
             // New tables are usable after the chain.
             room.scanRunDao().save(ScanRunEntity("r1", "test", 1, 1, null, ScanRunStatus.RUNNING, 10, 0, 0, 0, 0, 0, 0, 0, null, 0, ""))
             assertNotNull(room.scanRunDao().latest())
-            assertEquals(13, room.openHelper.readableDatabase.version)
+            assertEquals(14, room.openHelper.readableDatabase.version)
         } finally {
             room.close()
         }
@@ -131,7 +131,7 @@ class DatabaseMigrationTest {
             assertEquals(index + 1, start)
             assertEquals(start + 1, end)
         }
-        assertEquals(13, versions.last().second)
+        assertEquals(14, versions.last().second)
     }
 
     private fun expectRejected(block: () -> Unit) {

@@ -85,7 +85,9 @@ data class NewsAnalysisEntity(
     val inputTokens: Int,
     val outputTokens: Int,
     val estimatedUsd: Double,
-    val analyzedAtMillis: Long
+    val analyzedAtMillis: Long,
+    /** "openai" (user-triggered AI) or "kural" (free keyword analysis, [KeywordNewsAnalyzer]). */
+    @ColumnInfo(defaultValue = "openai") val method: String = "openai"
 )
 
 @Entity(tableName = "market_news")
@@ -446,6 +448,10 @@ interface NewsAnalysisDao {
     @Query("SELECT id FROM news_analyses")
     suspend fun existingIds(): List<String>
 
+    /** Ids already analysed by the AI; keyword rows may still be upgraded by a later AI analysis. */
+    @Query("SELECT id FROM news_analyses WHERE method = 'openai'")
+    suspend fun aiAnalysedIds(): List<String>
+
     @Query("SELECT na.* FROM news_analyses na LEFT JOIN market_news mn ON mn.id = na.newsId WHERE na.ticker = :ticker ORDER BY mn.publishedAtMillis DESC, na.analyzedAtMillis DESC LIMIT :limit")
     suspend fun latestForTicker(ticker: String, limit: Int = 10): List<NewsAnalysisEntity>
 
@@ -569,7 +575,7 @@ interface TechnicalSnapshotDao {
 
 @Database(
     entities = [DailyPriceEntity::class, TechnicalSnapshotEntity::class, MarketRegimeEntity::class, TrackedTickerEntity::class, NewsItemEntity::class, NewsAnalysisEntity::class, TradeJournalEntity::class, PaperTradeEntity::class, PaperTradeEventEntity::class, PredictionSnapshotEntity::class, ScanRunEntity::class, AppEventEntity::class, ReadyPickEntity::class, NoPriceTickerEntity::class],
-    version = 13,
+    version = 14,
     exportSchema = false
 )
 abstract class HalleyDatabase : RoomDatabase() {
@@ -865,9 +871,16 @@ abstract class HalleyDatabase : RoomDatabase() {
             }
         }
 
+        internal val MIGRATION_13_14 = object : Migration(13, 14) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE news_analyses ADD COLUMN method TEXT NOT NULL DEFAULT 'openai'")
+            }
+        }
+
         val ALL_MIGRATIONS: Array<Migration> = arrayOf(
             MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6,
-            MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13
+            MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13,
+            MIGRATION_13_14
         )
 
         /**
@@ -985,7 +998,8 @@ fun NewsAnalysisResult.toEntity(analyzedAtMillis: Long): NewsAnalysisEntity =
         inputTokens = inputTokens,
         outputTokens = outputTokens,
         estimatedUsd = estimatedUsd,
-        analyzedAtMillis = analyzedAtMillis
+        analyzedAtMillis = analyzedAtMillis,
+        method = method
     )
 
 fun PaperTradeEntity.toRecord(): PaperTradeRecord = PaperTradeRecord(

@@ -31,7 +31,8 @@ class NewsAiService(
             val monthStart = month.atDay(1).atStartOfDay(ZoneId.of("Europe/Istanbul")).toInstant().toEpochMilli()
             val budget = settings.monthlyBudgetUsd
             var spend = maxOf(settings.recordedSpendUsd(month), db.newsAnalysisDao().spendSince(monthStart))
-            val existing = db.newsAnalysisDao().existingIds().toMutableSet()
+            // Keyword (free) rows do not block an AI analysis: the AI result replaces them.
+            val existing = db.newsAnalysisDao().aiAnalysedIds().toMutableSet()
             // Old headlines are not analysed: they cannot support a new signal and would only cost money.
             val cutoff = nowMillis - TimeUnit.DAYS.toMillis(3)
             val candidates = db.newsDao().latest(60)

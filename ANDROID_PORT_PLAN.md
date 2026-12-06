@@ -1,7 +1,7 @@
 # Halley Android Native Port Plan
 
 Status: **debug beta — unit tests and debug APK build verified in CI; not yet exercised on a physical device.**
-Target branch: `android-native-port` · Repository: `karakasfufu/Halley` · App version `0.3.0-beta` (versionCode 3)
+Target branch: `android-native-port` · Repository: `karakasfufu/Halley` · App version `0.4.0-beta` (versionCode 4)
 
 > The Android port is a native Kotlin/Jetpack Compose application. The Python `regime.py` classifier is deterministic
 > trend/volatility/breadth logic, not an HMM; the Android implementation follows that deterministic design.
@@ -12,7 +12,7 @@ Target branch: `android-native-port` · Repository: `karakasfufu/Halley` · App 
 |---|---|---|
 | Unit tests (`gradle -p android testDebugUnitTest`) | GitHub Actions `Android CI` — see "CI record" below | n/a |
 | Debug APK (`gradle -p android assembleDebug`) | Built and uploaded as artifact `halley-android-debug-apk` | installed on the user's phone; scan + notification seen (see Known issues) |
-| Room migrations 1→13 and 10→13 with data | Robolectric `DatabaseMigrationTest` (Room schema validation runs after migration) | not yet |
+| Room migrations 1→14 and 10→14 with data | Robolectric `DatabaseMigrationTest` (Room schema validation runs after migration) | not yet |
 | Append-only ledger | SQLite triggers; tests prove UPDATE/DELETE are rejected | not yet |
 | Indicator parity with Python | `PythonParityTest`: 3 fixtures generated from `bist_haber/technical.py` (40+ fields each, 1e-6 tolerance) | n/a |
 | Scan engine | Robolectric `ScanEngineTest`: coverage, partial runs, stale data, old news, signal evidence, rate-limit pause/resume, cache reuse, universe fallback | not yet |
@@ -42,6 +42,12 @@ Target branch: `android-native-port` · Repository: `karakasfufu/Halley` · App 
 - `TickerMatcher`: upper-case code tokens only, ambiguous upper-case words require `#CODE`/`(CODE)`, simplified Turkish-folded company names.
 - A signal can only be supported by news **published** within the last 3 days (previously the analysis time was used, so an old headline analysed today could trigger a signal).
 - OpenAI analysis is user-triggered only, key stored with Android Keystore (AES-GCM), configurable monthly budget checked before each request, real request cost recorded even if nothing usable is returned, error messages redacted.
+
+### Free news analysis (no API key) — Android addition, not in Python
+- `KeywordNewsAnalyzer`: weighted Turkish phrase lexicon (≈40 rule groups: distress, regulatory measures, losses, cancellations, new contracts, tenders, orders, bonus issues, dividends, buybacks, earnings, ratings…). Specific phrases consume their text first ("zararı azaldı" is not also "zarar"), negated verbs ("imzalanmadı") are not counted, distress/regulatory wording dominates positive wording, routine KAP subjects / market bulletins / price-move headlines are neutral (same lines as Python `prefilter.py` and the AI rules). Confidence capped at 0.7; score formula identical to the AI analyzer.
+- Every scan analyses fetched news for free (`method = "kural"`, schema 14). A user-requested AI analysis of the same news replaces the keyword row; a keyword row never overwrites an AI row. Signals and ready picks backed by keyword analysis get a `-kural` strategy-version suffix so their performance is measured separately.
+- Manual per-stock check ("Haberleri tara" on ready-pick cards and stock detail): Google News RSS search + KAP, keyword analysis, tone (olumlu / nötr / olumsuz / haber yok over 7 days, fresh = 3 days) and plain-language guidance combining tone with the technical plan. Information only; no orders.
+- Not validated: the lexicon and thresholds are hand-built and unit-tested on example sentences only; their predictive value on real BIST news is unknown until the separately segmented virtual-trade results accumulate.
 
 ### Hazır fırsatlar (port of Python `ready.py`)
 - At the end of every scan the latest settled session is searched for plans whose condition is **already met at the close**: confirmed breakout above the 20-day high, price already in the EMA20 pullback zone, support bounce already started, or (news plans) buy at price.
@@ -74,7 +80,7 @@ Target branch: `android-native-port` · Repository: `karakasfufu/Halley` · App 
 - Yahoo's chart endpoint is unofficial; throttling, schema changes or regional blocking can stop scans. KAP endpoints may change without notice.
 - Religious-holiday closures for 2027 are not encoded (neither in Python); a warning is shown for dates after 2026.
 - RSS/KAP parsing and Yahoo responses are tested with recorded samples only, not against the live services in CI.
-- News-backed plans and signals require AI news analysis (user's OpenAI key). Technical-only ready picks work without it; their thresholds come from Python and are not yet validated on Android data.
+- News-backed plans now work without an OpenAI key via keyword analysis (less precise than AI; not validated). Google News RSS search is an unofficial endpoint and may change or throttle. Technical-only ready-pick thresholds come from Python and are not yet validated on Android data.
 - First device run (2026-12-06, user's phone): app installed and opened, full scan ran (630/761 analysed, 131 KAP codes without data), completion notification arrived, Panel showed no recommendations. That feedback led to the ready-pick port and the no-price handling above.
 - Second device run (2026-12-06, 0.3.0-beta installed over 0.2.0): scan finished as **completed**, 630/631 tradable analysed, 130 KAP codes classified as no-price, 1 download failure, 4 critical data warnings, 0 news / 1 technical ready pick, regime "düşüş". Confirmed from the user's notification only; the Panel card layout and the virtual-trade record have not been seen yet.
 - The SMA 20/50 backtest in the stock detail is a generic baseline, not the Python KAP event pilot.

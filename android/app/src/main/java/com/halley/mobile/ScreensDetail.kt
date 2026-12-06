@@ -39,6 +39,9 @@ private val detailPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
 fun StockDetailScreen(state: StockDetailState, vm: HalleyViewModel) {
     if (state.loading) { LoadingBlock("${state.ticker} analiz ediliyor…"); return }
     var showDetails by remember(state.ticker) { mutableStateOf(false) }
+    val newsChecks by vm.newsChecks.collectAsState()
+    val picks by vm.readyPicks.collectAsState()
+    val newsCheck = newsChecks[state.ticker]
     LazyColumn(Modifier.fillMaxSize(), contentPadding = detailPadding, verticalArrangement = Arrangement.spacedBy(12.dp)) {
         state.error?.let { item { ErrorBanner(it) } }
         if (state.dataNotes.isNotEmpty()) item { state.dataNotes.forEach { NoticeText("• $it", HalleyColors.Warning) } }
@@ -86,8 +89,15 @@ fun StockDetailScreen(state: StockDetailState, vm: HalleyViewModel) {
             }
             item { PlanSection(state.plan) }
             item {
+                SectionTitle("Haber kontrolü")
+                HalleyCard {
+                    NewsCheckPanel(newsCheck, hasReadyPick = picks.any { it.ticker == state.ticker }, trend = t.trend,
+                        onCheck = { vm.checkNews(state.ticker) })
+                }
+            }
+            item {
                 SectionTitle("Güncel haber analizi (son 3 gün)")
-                if (state.news.isEmpty()) NoticeText("Bu hisse için son 3 günde yayımlanmış ve AI ile analiz edilmiş haber yok.")
+                if (state.news.isEmpty()) NoticeText("Bu hisse için son 3 günde yayımlanmış ve analiz edilmiş haber yok. \"Haberleri tara\" ile hisseye özel arama yapabilirsin.")
                 else HalleyCard {
                     state.news.forEach { n ->
                         val label = when (n.analysis.direction) { 1 -> "Olumlu"; -1 -> "Olumsuz"; else -> "Nötr" }
