@@ -88,6 +88,7 @@ private fun DashboardScreen() {
     var newsAnalysisRows by remember { mutableStateOf<List<NewsAnalysisEntity>>(emptyList()) }
     var journalEntries by remember { mutableStateOf<List<TradeJournalEntity>>(emptyList()) }
     var paperTrades by remember { mutableStateOf<List<PaperTradeEntity>>(emptyList()) }
+    var paperTradeEvents by remember { mutableStateOf<List<PaperTradeEventEntity>>(emptyList()) }
     var showJournalDialog by remember { mutableStateOf(false) }
     var journalTicker by remember { mutableStateOf("THYAO") }
     var journalEntryPrice by remember { mutableStateOf("") }
@@ -116,7 +117,8 @@ private fun DashboardScreen() {
             newsItems = db.newsDao().latest(40)
             newsAnalysisRows = db.newsAnalysisDao().latest(40)
             journalEntries = db.tradeJournalDao().all()
-            paperTrades = db.paperTradeDao().latest(30)
+            paperTrades = db.paperTradeDao().allHistory()
+            paperTradeEvents = db.paperTradeEventDao().latest(30)
         } catch (_: Exception) { }
         try {
             val bars = withContext(Dispatchers.IO) { YahooFinanceClient().dailyBars("THYAO") }
@@ -491,6 +493,39 @@ private fun DashboardScreen() {
                         color = Color(0xFF7DD3A7), fontSize = 10.sp)
                 }
             }
+            item {
+                Text("SANAL İŞLEM OLAY KAYDI", color = Color(0xFF9AA8BC), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Text("Sinyal, giriş, durum ve kapanış kayıtları geçmişe eklenir; eski olaylar güncellenmez.",
+                    color = Color(0xFF7F8DA3), fontSize = 10.sp)
+            }
+            if (paperTradeEvents.isEmpty()) {
+                item {
+                    Text("Henüz olay kaydı yok.", color = Color(0xFF9AA8BC), fontSize = 11.sp)
+                }
+            } else {
+                items(paperTradeEvents, key = { "event_${it.id}" }) { event ->
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = Color(0xFF141E2E)),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("${event.ticker} · ${event.eventType.replace('_', ' ')}",
+                                    color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                                Text(event.eventDate, color = Color(0xFF9AA8BC), fontSize = 10.sp)
+                            }
+                            Text("Durum: ${event.status} · ${event.entryPrice?.let { String.format(Locale.US, "%.2f", it) + " TL" } ?: "giriş bekleniyor"}",
+                                color = Color(0xFF9AA8BC), fontSize = 10.sp)
+                            event.netReturnPercent?.let {
+                                Text("Net: ${String.format(Locale.US, "%.2f", it)}% · ${event.outcome ?: ""}",
+                                    color = if (it >= 0.0) Color(0xFF7DD3A7) else Color(0xFFFF8A80), fontSize = 10.sp)
+                            }
+                            if (event.detail.isNotBlank()) Text(event.detail, color = Color(0xFF7F8DA3), fontSize = 9.sp)
+                        }
+                    }
+                }
+            }
             if (paperTrades.isNotEmpty()) {
                 item {
                     val closedPaper = paperTrades.filter { it.status == "kapandı" && it.netReturnPercent != null }
@@ -503,7 +538,7 @@ private fun DashboardScreen() {
                     ) {
                         Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
                             Column {
-                                Text("Kapanan", color = Color(0xFF9AA8BC), fontSize = 9.sp)
+                                Text("Kapanan (tüm geçmiş)", color = Color(0xFF9AA8BC), fontSize = 9.sp)
                                 Text("${closedPaper.size}", color = Color.White, fontWeight = FontWeight.Bold)
                             }
                             Column {
