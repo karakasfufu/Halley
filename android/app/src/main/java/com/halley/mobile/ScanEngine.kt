@@ -43,7 +43,9 @@ class ScanEngine(
     private val prices: PriceSource,
     private val inputs: ScanInputs,
     private val clock: () -> Long = System::currentTimeMillis,
-    private val pauseBetweenSymbolsMillis: Long = 180L
+    private val pauseBetweenSymbolsMillis: Long = 180L,
+    /** A KAP list shorter than this is treated as a broken download and the previous list is kept. */
+    private val minUniverseSize: Int = 50
 ) {
     private val zone = ZoneId.of("Europe/Istanbul")
 
@@ -274,7 +276,7 @@ class ScanEngine(
         if (!stale) return
         try {
             val companies = inputs.fetchUniverse()
-            if (companies.size >= 50) {
+            if (companies.size >= minUniverseSize) {
                 // Atomic swap: a refresh failure can never leave an empty universe behind.
                 dao.replaceAll(companies.map { TrackedTickerEntity(it.ticker, it.companyName, now) })
                 AppLog.info(db, SOURCE, "KAP şirket listesi güncellendi: ${companies.size} kod")

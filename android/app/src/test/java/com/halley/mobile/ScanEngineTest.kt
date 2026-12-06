@@ -69,7 +69,7 @@ class ScanEngineTest {
     private fun universe(vararg tickers: String) = tickers.map { CompanyTicker(it, "$it A.Ş.") }
 
     private fun engine(prices: PriceSource, inputs: ScanInputs) =
-        ScanEngine(db, prices, inputs, clock = { now }, pauseBetweenSymbolsMillis = 0)
+        ScanEngine(db, prices, inputs, clock = { now }, pauseBetweenSymbolsMillis = 0, minUniverseSize = 1)
 
     private suspend fun runToEnd(engine: ScanEngine, trigger: String = "test"): ScanRunEntity {
         val run = engine.startRun(trigger)!!
@@ -180,6 +180,16 @@ class ScanEngineTest {
         db.trackedTickerDao().upsertAll(listOf(TrackedTickerEntity("OLD1", "Old", 0L)))
         val data = mapOf("OLD1" to risingBars(sessionDay), "XU100" to risingBars(sessionDay, 300))
         val run = runToEnd(engine(FakePrices(data), FakeInputs(emptyList(), failUniverse = true)))
+        assertEquals(listOf("OLD1"), db.trackedTickerDao().allTickers().map { it.ticker })
+        assertEquals(1, run.expectedCount)
+    }
+
+    @Test
+    fun suspiciouslyShortUniverseDownloadIsRejected() = runBlocking {
+        db.trackedTickerDao().upsertAll(listOf(TrackedTickerEntity("OLD1", "Old", 0L)))
+        val guarded = ScanEngine(db, FakePrices(emptyMap()), FakeInputs(universe("AAAA", "BBBB")), clock = { now },
+            pauseBetweenSymbolsMillis = 0, minUniverseSize = 50)
+        val run = guarded.startRun("test")!!
         assertEquals(listOf("OLD1"), db.trackedTickerDao().allTickers().map { it.ticker })
         assertEquals(1, run.expectedCount)
     }
