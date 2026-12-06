@@ -80,6 +80,46 @@ class PaperTradeEvaluatorTest {
     }
 
     @Test
+    fun tp1AndTp2ReachedInSameCandleCloseBothHalves() {
+        val result = PaperTradeEvaluator.evaluate(
+            record(),
+            listOf(
+                bar("2026-01-02", 101.0, 105.0, 99.0, 103.0),
+                bar("2026-01-03", 103.0, 121.0, 101.0, 119.0)
+            )
+        )
+        assertEquals("TP2", result.outcome)
+        assertEquals(14.7, result.netReturnPercent!!, 0.0001)
+        assertEquals(2, result.legs.size)
+    }
+
+    @Test
+    fun tp1ThenBreakevenStopInSameCandleUsesConservativeExit() {
+        val result = PaperTradeEvaluator.evaluate(
+            record(),
+            listOf(
+                bar("2026-01-02", 101.0, 105.0, 99.0, 103.0),
+                bar("2026-01-03", 103.0, 111.0, 99.0, 105.0)
+            )
+        )
+        assertEquals("başabaş (TP1 sonrası)", result.outcome)
+        assertEquals(4.7, result.netReturnPercent!!, 0.0001)
+    }
+
+    @Test
+    fun gapThroughStopUsesOpeningPrice() {
+        val result = PaperTradeEvaluator.evaluate(
+            record(),
+            listOf(
+                bar("2026-01-02", 101.0, 105.0, 99.0, 103.0),
+                bar("2026-01-03", 92.0, 96.0, 90.0, 94.0)
+            )
+        )
+        assertEquals("SL", result.outcome)
+        assertEquals(92.0, result.legs.single().price, 0.0001)
+    }
+
+    @Test
     fun evaluatorRejectsInvalidRiskLevels() {
         val bad = record().copy(stopLoss = 105.0)
         assertTrue(runCatching {
