@@ -528,29 +528,52 @@ private fun DashboardScreen() {
             }
             if (paperTrades.isNotEmpty()) {
                 item {
-                    val closedPaper = paperTrades.filter { it.status == "kapandı" && it.netReturnPercent != null }
-                    val winners = closedPaper.count { (it.netReturnPercent ?: 0.0) > 0.0 }
-                    val averageNet = closedPaper.mapNotNull { it.netReturnPercent }.average().takeIf { closedPaper.isNotEmpty() }
+                    val report = PaperTradePerformanceReport.calculate(paperTrades)
                     Card(
                         colors = CardDefaults.cardColors(containerColor = Color(0xFF141E2E)),
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Column {
-                                Text("Kapanan (tüm geçmiş)", color = Color(0xFF9AA8BC), fontSize = 9.sp)
-                                Text("${closedPaper.size}", color = Color.White, fontWeight = FontWeight.Bold)
+                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text("PERFORMANS RAPORU", color = Color(0xFF9AA8BC), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Column {
+                                    Text("Kapanan", color = Color(0xFF9AA8BC), fontSize = 9.sp)
+                                    Text("${report.closedCount}", color = Color.White, fontWeight = FontWeight.Bold)
+                                }
+                                Column {
+                                    Text("Kazanma", color = Color(0xFF9AA8BC), fontSize = 9.sp)
+                                    Text(report.winRatePercent?.let { "${String.format(Locale.US, "%.1f", it)}%" } ?: "-",
+                                        color = Color.White, fontWeight = FontWeight.Bold)
+                                }
+                                Column {
+                                    Text("Ort. net", color = Color(0xFF9AA8BC), fontSize = 9.sp)
+                                    Text(report.averageNetPercent?.let { "${String.format(Locale.US, "%.2f", it)}%" } ?: "-",
+                                        color = if ((report.averageNetPercent ?: 0.0) >= 0.0) Color(0xFF7DD3A7) else Color(0xFFFF8A80),
+                                        fontWeight = FontWeight.Bold)
+                                }
                             }
-                            Column {
-                                Text("Kazanma", color = Color(0xFF9AA8BC), fontSize = 9.sp)
-                                Text(if (closedPaper.isEmpty()) "-" else "${String.format(Locale.US, "%.1f", winners * 100.0 / closedPaper.size)}%",
-                                    color = Color.White, fontWeight = FontWeight.Bold)
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Column {
+                                    Text("Kâr faktörü", color = Color(0xFF9AA8BC), fontSize = 9.sp)
+                                    Text(report.profitFactor?.let { String.format(Locale.US, "%.2f", it) } ?: "-",
+                                        color = Color.White, fontWeight = FontWeight.Bold)
+                                }
+                                Column {
+                                    Text("Beklenti (R)", color = Color(0xFF9AA8BC), fontSize = 9.sp)
+                                    Text(report.expectancyR?.let { String.format(Locale.US, "%.2f", it) } ?: "-",
+                                        color = Color.White, fontWeight = FontWeight.Bold)
+                                }
+                                Column {
+                                    Text("Maks. düşüş", color = Color(0xFF9AA8BC), fontSize = 9.sp)
+                                    Text(report.maxDrawdownPercent?.let { "${String.format(Locale.US, "%.2f", it)}%" } ?: "-",
+                                        color = Color(0xFFFF8A80), fontWeight = FontWeight.Bold)
+                                }
                             }
-                            Column {
-                                Text("Ort. net", color = Color(0xFF9AA8BC), fontSize = 9.sp)
-                                Text(averageNet?.let { "${String.format(Locale.US, "%.2f", it)}%" } ?: "-",
-                                    color = if ((averageNet ?: 0.0) >= 0.0) Color(0xFF7DD3A7) else Color(0xFFFF8A80),
-                                    fontWeight = FontWeight.Bold)
+                            Text(report.sampleLabel, color = Color(0xFFFFC66D), fontSize = 9.sp)
+                            report.byScenario.take(4).forEach { row ->
+                                Text("${row.scenario} · ${row.closedCount} işlem · kazanma ${row.winRatePercent?.let { String.format(Locale.US, "%.1f", it) + "%" } ?: "-"} · ort. net ${row.averageNetPercent?.let { String.format(Locale.US, "%.2f", it) + "%" } ?: "-"}",
+                                    color = Color(0xFF9AA8BC), fontSize = 9.sp)
                             }
                         }
                     }
