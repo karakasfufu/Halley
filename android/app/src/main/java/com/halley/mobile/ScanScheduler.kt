@@ -91,7 +91,58 @@ class DailyScanWorker(
                             benchmark = benchmark.takeIf { it.isNotEmpty() },
                             today = LocalDate.now()
                         )
-                        if (analysis != null) snapshots += analysis.toEntity(fetchedAt)
+                        if (analysis != null) {
+                            snapshots += analysis.toEntity(fetchedAt)
+                            try {
+                                val paperDao = database.paperTradeDao()
+                                paperDao.openForTicker(ticker).forEach { existing ->
+                                    val evaluation = PaperTradeEvaluator.evaluate(existing.toRecord(), bars)
+                                    paperDao.upsert(existing.applyEvaluation(evaluation, fetchedAt))
+                                }
+
+                                val freshPositiveNews = database.newsAnalysisDao()
+                                    .latestForTicker(ticker, 10)
+                                    .firstOrNull {
+                                        it.direction > 0 && it.score >= 1.5 &&
+                                            it.analyzedAtMillis >= now - TimeUnit.DAYS.toMillis(3)
+                                    }
+                                if (freshPositiveNews != null && !analysis.criticalDataIssue && analysis.atr14 != null) {
+                                    val newsContext = TradeNewsContext(
+                                        score = freshPositiveNews.score,
+                                        direction = freshPositiveNews.direction,
+                                        confidence = freshPositiveNews.confidence,
+                                        persistence = freshPositiveNews.persistence,
+                                        reason = freshPositiveNews.reason
+                                    )
+                                    val plan = TradePlanEngine.create(analysis, newsContext)
+                                    val scenario = plan.scenarios.firstOrNull {
+                                        it.type == plan.bestScenario && it.quality != "elverişsiz" &&
+                                            it.quality != "uygulanamaz"
+                                    }
+                                    if (plan.available && scenario != null) {
+                                        val paperId = "${ticker}_${analysis.asOf}_${scenario.type}"
+                                        if (paperDao.findId(paperId) == null) {
+                                            val record = PaperTradeRecord(
+                                                ticker = ticker,
+                                                signalDate = analysis.asOf,
+                                                scenarioType = scenario.type,
+                                                plannedEntry = scenario.entry,
+                                                breakoutAlarm = if (scenario.type == "kirilim")
+                                                    scenario.entry - 0.2 * analysis.atr14 else null,
+                                                stopLoss = scenario.stopLoss,
+                                                takeProfit1 = scenario.takeProfit1,
+                                                takeProfit2 = scenario.takeProfit2,
+                                                validityBars = scenario.validityDays
+                                            )
+                                            val evaluation = PaperTradeEvaluator.evaluate(record, bars)
+                                            paperDao.upsert(record.toEntity(paperId, evaluation, fetchedAt))
+                                        }
+                                    }
+                                }
+                            } catch (_: Exception) {
+                                // Virtual evaluation must never interrupt a market scan.
+                            }
+                        }
                     }
                 } catch (_: Exception) {
                     // A single delisted, suspended or rate-limited symbol must not stop the rest of the batch.
