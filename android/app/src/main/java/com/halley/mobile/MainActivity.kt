@@ -87,6 +87,7 @@ private fun DashboardScreen() {
     var newsItems by remember { mutableStateOf<List<NewsItemEntity>>(emptyList()) }
     var newsAnalysisRows by remember { mutableStateOf<List<NewsAnalysisEntity>>(emptyList()) }
     var journalEntries by remember { mutableStateOf<List<TradeJournalEntity>>(emptyList()) }
+    var paperTrades by remember { mutableStateOf<List<PaperTradeEntity>>(emptyList()) }
     var showJournalDialog by remember { mutableStateOf(false) }
     var journalTicker by remember { mutableStateOf("THYAO") }
     var journalEntryPrice by remember { mutableStateOf("") }
@@ -115,6 +116,7 @@ private fun DashboardScreen() {
             newsItems = db.newsDao().latest(40)
             newsAnalysisRows = db.newsAnalysisDao().latest(40)
             journalEntries = db.tradeJournalDao().all()
+            paperTrades = db.paperTradeDao().latest(30)
         } catch (_: Exception) { }
         try {
             val bars = withContext(Dispatchers.IO) { YahooFinanceClient().dailyBars("THYAO") }
@@ -481,6 +483,59 @@ private fun DashboardScreen() {
                             color = Color(0xFF7F8DA3), fontSize = 10.sp)
                     }
                 }
+            }
+            item {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("SANAL İŞLEM TAKİBİ", color = Color(0xFF9AA8BC), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Text("${paperTrades.count { it.status.startsWith("açık") || it.status == "bekliyor" }} açık",
+                        color = Color(0xFF7DD3A7), fontSize = 10.sp)
+                }
+            }
+            if (paperTrades.isEmpty()) {
+                item {
+                    Text("Henüz sanal işlem yok. Uygun haber analizi yapıldıktan sonraki taramada olumlu haberle desteklenen senaryolar burada otomatik izlenir.",
+                        color = Color(0xFF9AA8BC), fontSize = 11.sp)
+                }
+            } else {
+                items(paperTrades, key = { "paper_${it.id}" }) { paper ->
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = Color(0xFF172438)),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text(paper.ticker, color = Color.White, fontWeight = FontWeight.Bold)
+                                Text(paper.status.uppercase(Locale("tr", "TR")),
+                                    color = if (paper.status == "kapandı" || paper.status == "iptal") Color(0xFF9AA8BC) else Color(0xFF7DD3A7),
+                                    fontSize = 10.sp)
+                            }
+                            Text("${paper.signalDate} · ${paper.scenarioType.replace('_', ' ')} · ${paper.source}",
+                                color = Color(0xFF9AA8BC), fontSize = 10.sp)
+                            Text("Planlanan giriş ${String.format(Locale.US, "%.2f", paper.plannedEntry)} TL · SL ${String.format(Locale.US, "%.2f", paper.stopLoss)} TL",
+                                color = Color.White, fontSize = 11.sp)
+                            Text("TP1 ${String.format(Locale.US, "%.2f", paper.takeProfit1)} · TP2 ${String.format(Locale.US, "%.2f", paper.takeProfit2)} TL",
+                                color = Color(0xFF9AA8BC), fontSize = 10.sp)
+                            if (paper.entryPrice != null) {
+                                Text("Gerçekleşen giriş: ${String.format(Locale.US, "%.2f", paper.entryPrice)} TL · ${paper.entryDate ?: "-"}",
+                                    color = Color.White, fontSize = 10.sp)
+                            }
+                            if (paper.netReturnPercent != null) {
+                                Text("Maliyet sonrası getiri: ${String.format(Locale.US, "%.2f", paper.netReturnPercent)}% · R: ${paper.riskMultiple?.let { String.format(Locale.US, "%.2f", it) } ?: "-"} · Sonuç: ${paper.outcome ?: "-"}",
+                                    color = if (paper.netReturnPercent >= 0.0) Color(0xFF7DD3A7) else Color(0xFFFF8A80), fontSize = 11.sp)
+                            } else if (paper.lastClose != null) {
+                                Text("Son kapanış: ${String.format(Locale.US, "%.2f", paper.lastClose)} TL",
+                                    color = Color(0xFF9AA8BC), fontSize = 10.sp)
+                            }
+                            if (paper.legsSummary.isNotBlank()) Text(paper.legsSummary, color = Color(0xFF9AA8BC), fontSize = 10.sp)
+                            if (paper.eventsSummary.isNotBlank()) Text(paper.eventsSummary, color = Color(0xFF7F8DA3), fontSize = 9.sp)
+                        }
+                    }
+                }
+            }
+            item {
+                Text("Sanal işlem performansı tarihsel mumlarla yaklaşık hesaplanır; komisyon/kayma varsayımı içerir ve gerçek emir gerçekleşmesini temsil etmez.",
+                    color = Color(0xFF7F8DA3), fontSize = 10.sp)
             }
             item {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
