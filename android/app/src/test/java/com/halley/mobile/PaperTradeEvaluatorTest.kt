@@ -55,6 +55,22 @@ class PaperTradeEvaluatorTest {
     }
 
     @Test
+    fun tp1ThenBreakevenStopClosesRemainingHalfAndIncludesCosts() {
+        val result = PaperTradeEvaluator.evaluate(
+            record(),
+            listOf(
+                bar("2026-01-02", 101.0, 105.0, 99.0, 103.0),
+                bar("2026-01-03", 103.0, 111.0, 101.0, 109.0),
+                bar("2026-01-04", 105.0, 108.0, 99.0, 104.0)
+            )
+        )
+        assertEquals("kapandı", result.status)
+        assertEquals("başabaş (TP1 sonrası)", result.outcome)
+        assertEquals(4.7, result.netReturnPercent!!, 0.0001)
+        assertEquals(2, result.legs.size)
+    }
+
+    @Test
     fun unfilledLimitExpiresAfterValidityWindow() {
         val result = PaperTradeEvaluator.evaluate(
             record(),
