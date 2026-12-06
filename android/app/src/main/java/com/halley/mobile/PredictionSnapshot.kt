@@ -8,13 +8,15 @@ import org.json.JSONObject
  * Later market refreshes update live tables but never overwrite this record.
  */
 object PredictionSnapshotFactory {
-    const val STRATEGY_VERSION = "halley-android-tradeplan-v1"
+    /** Bump whenever signal rules change so performance can be segmented by strategy version. */
+    const val STRATEGY_VERSION = "halley-android-tradeplan-v2"
 
     fun create(
         tradeId: String,
         analysis: TechnicalSnapshot,
         bar: DailyBar,
         news: NewsAnalysisEntity,
+        newsItem: NewsItemEntity? = null,
         scenario: EntryScenario,
         regime: MarketRegimeEntity?,
         fetchedAtMillis: Long,
@@ -95,6 +97,10 @@ object PredictionSnapshotFactory {
             .put("reason", news.reason)
             .put("summary", news.summary)
             .put("analyzedAtMillis", news.analyzedAtMillis)
+            .put("title", nullable(newsItem?.title))
+            .put("url", nullable(newsItem?.url))
+            .put("source", nullable(newsItem?.source))
+            .put("publishedAtMillis", nullable(newsItem?.publishedAtMillis))
 
         val planJson = JSONObject()
             .put("scenarioType", scenario.type)

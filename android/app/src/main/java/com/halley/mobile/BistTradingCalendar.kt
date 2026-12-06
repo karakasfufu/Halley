@@ -16,6 +16,8 @@ object BistTradingCalendar {
     private val normalClose = LocalTime.of(18, 0)
     private val halfDayClose = LocalTime.of(12, 40)
 
+    fun isHalfDay(date: LocalDate): Boolean = date.toString() in halfDays
+
     fun isTradingDay(date: LocalDate): Boolean =
         date.dayOfWeek.value <= 5 && date.toString() !in closedDates
 

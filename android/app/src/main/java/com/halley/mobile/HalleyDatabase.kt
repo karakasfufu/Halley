@@ -13,6 +13,7 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
+import kotlinx.coroutines.flow.Flow
 
 @Entity(tableName = "daily_prices", primaryKeys = ["ticker", "date"])
 data class DailyPriceEntity(
@@ -192,6 +193,92 @@ data class PredictionSnapshotEntity(
     val dataFetchedAtMillis: Long
 )
 
+@Entity(tableName = "scan_runs", indices = [Index(value = ["startedAtMillis"])])
+data class ScanRunEntity(
+    @androidx.room.PrimaryKey val id: String,
+    val triggerSource: String,
+    val startedAtMillis: Long,
+    val updatedAtMillis: Long,
+    val finishedAtMillis: Long?,
+    val status: String,
+    val expectedCount: Int,
+    val processedCount: Int,
+    val analyzedCount: Int,
+    val cachedCount: Int,
+    val failedCount: Int,
+    val staleCount: Int,
+    val criticalCount: Int,
+    val signalCount: Int,
+    val benchmarkDate: String?,
+    val nextOffset: Int,
+    val message: String
+)
+
+/** Extension (not a member) so Room never mistakes it for a column. */
+val ScanRunEntity.isActive: Boolean get() = status == ScanRunStatus.RUNNING || status == ScanRunStatus.PAUSED
+
+object ScanRunStatus {
+    const val RUNNING = "running"
+    const val PAUSED = "paused"
+    const val COMPLETED = "completed"
+    const val PARTIAL = "partial"
+    const val FAILED = "failed"
+    const val ABANDONED = "abandoned"
+}
+
+@Entity(tableName = "app_events", indices = [Index(value = ["createdAtMillis"])])
+data class AppEventEntity(
+    @androidx.room.PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val createdAtMillis: Long,
+    val level: String,
+    val source: String,
+    val message: String
+)
+
+data class FreshNewsAnalysis(
+    @androidx.room.Embedded val analysis: NewsAnalysisEntity,
+    val publishedAtMillis: Long,
+    val title: String,
+    val url: String,
+    val source: String
+)
+
+@Dao
+interface ScanRunDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun save(run: ScanRunEntity)
+
+    @Query("SELECT * FROM scan_runs WHERE id = :id LIMIT 1")
+    suspend fun byId(id: String): ScanRunEntity?
+
+    @Query("SELECT * FROM scan_runs ORDER BY startedAtMillis DESC LIMIT 1")
+    suspend fun latest(): ScanRunEntity?
+
+    @Query("SELECT * FROM scan_runs ORDER BY startedAtMillis DESC LIMIT 1")
+    fun observeLatest(): Flow<ScanRunEntity?>
+
+    @Query("SELECT * FROM scan_runs ORDER BY startedAtMillis DESC LIMIT :limit")
+    fun observeHistory(limit: Int = 15): Flow<List<ScanRunEntity>>
+
+    @Query("SELECT * FROM scan_runs WHERE status = 'completed' ORDER BY finishedAtMillis DESC LIMIT 1")
+    suspend fun lastCompleted(): ScanRunEntity?
+
+    @Query("DELETE FROM scan_runs WHERE startedAtMillis < :cutoff AND status != 'running' AND status != 'paused'")
+    suspend fun pruneOlderThan(cutoff: Long)
+}
+
+@Dao
+interface AppEventDao {
+    @Insert
+    suspend fun insert(event: AppEventEntity)
+
+    @Query("SELECT * FROM app_events ORDER BY createdAtMillis DESC, id DESC LIMIT :limit")
+    fun observeLatest(limit: Int = 100): Flow<List<AppEventEntity>>
+
+    @Query("DELETE FROM app_events WHERE id NOT IN (SELECT id FROM app_events ORDER BY createdAtMillis DESC, id DESC LIMIT :keep)")
+    suspend fun trim(keep: Int = 500)
+}
+
 @Dao
 interface PredictionSnapshotDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
@@ -205,6 +292,12 @@ interface PredictionSnapshotDao {
 
     @Query("SELECT COUNT(*) FROM prediction_snapshots")
     suspend fun count(): Int
+
+    @Query("SELECT * FROM prediction_snapshots")
+    suspend fun all(): List<PredictionSnapshotEntity>
+
+    @Query("SELECT * FROM prediction_snapshots ORDER BY capturedAtMillis DESC")
+    fun observeAll(): Flow<List<PredictionSnapshotEntity>>
 }
 
 @Dao
@@ -217,6 +310,9 @@ interface PaperTradeEventDao {
 
     @Query("SELECT * FROM paper_trade_events WHERE tradeId = :tradeId ORDER BY createdAtMillis ASC")
     suspend fun forTrade(tradeId: String): List<PaperTradeEventEntity>
+
+    @Query("SELECT * FROM paper_trade_events ORDER BY createdAtMillis DESC LIMIT :limit")
+    fun observeLatest(limit: Int = 200): Flow<List<PaperTradeEventEntity>>
 
     @Query("SELECT COUNT(*) FROM paper_trade_events")
     suspend fun count(): Int
@@ -233,6 +329,9 @@ interface PaperTradeDao {
     @Query("SELECT * FROM paper_trades ORDER BY createdAtMillis DESC")
     suspend fun allHistory(): List<PaperTradeEntity>
 
+    @Query("SELECT * FROM paper_trades ORDER BY createdAtMillis DESC")
+    fun observeAll(): Flow<List<PaperTradeEntity>>
+
     @Query("SELECT * FROM paper_trades WHERE (ticker = :ticker AND status LIKE 'açık%') OR (ticker = :ticker AND status = 'bekliyor') ORDER BY createdAtMillis DESC")
     suspend fun openForTicker(ticker: String): List<PaperTradeEntity>
 
@@ -247,6 +346,9 @@ interface TradeJournalDao {
 
     @Query("SELECT * FROM trade_journal ORDER BY createdAtMillis DESC")
     suspend fun all(): List<TradeJournalEntity>
+
+    @Query("SELECT * FROM trade_journal ORDER BY createdAtMillis DESC")
+    fun observeAll(): Flow<List<TradeJournalEntity>>
 
     @Query("UPDATE trade_journal SET exitPrice = :exitPrice, exitDate = :exitDate WHERE id = :id AND exitPrice IS NULL")
     suspend fun close(id: Long, exitPrice: Double, exitDate: String): Int
@@ -268,6 +370,19 @@ interface NewsAnalysisDao {
 
     @Query("SELECT na.* FROM news_analyses na LEFT JOIN market_news mn ON mn.id = na.newsId WHERE na.ticker = :ticker ORDER BY mn.publishedAtMillis DESC, na.analyzedAtMillis DESC LIMIT :limit")
     suspend fun latestForTicker(ticker: String, limit: Int = 10): List<NewsAnalysisEntity>
+
+    /**
+     * Analyses whose underlying news was PUBLISHED after [publishedSince]. Using the publication time
+     * (not the analysis time) prevents an old headline analysed today from creating a new signal.
+     */
+    @Query("""SELECT na.*, mn.publishedAtMillis AS publishedAtMillis, mn.title AS title, mn.url AS url, mn.source AS source
+        FROM news_analyses na INNER JOIN market_news mn ON mn.id = na.newsId
+        WHERE na.ticker = :ticker AND mn.publishedAtMillis >= :publishedSince AND mn.publishedAtMillis <= :publishedUntil
+        ORDER BY mn.publishedAtMillis DESC, na.analyzedAtMillis DESC LIMIT :limit""")
+    suspend fun freshForTicker(ticker: String, publishedSince: Long, publishedUntil: Long, limit: Int = 5): List<FreshNewsAnalysis>
+
+    @Query("SELECT * FROM news_analyses ORDER BY analyzedAtMillis DESC LIMIT :limit")
+    fun observeLatest(limit: Int = 100): Flow<List<NewsAnalysisEntity>>
 }
 
 @Dao
@@ -278,20 +393,35 @@ interface NewsDao {
     @Query("SELECT * FROM market_news ORDER BY publishedAtMillis DESC LIMIT :limit")
     suspend fun latest(limit: Int = 100): List<NewsItemEntity>
 
+    @Query("SELECT * FROM market_news ORDER BY publishedAtMillis DESC LIMIT :limit")
+    fun observeLatest(limit: Int = 150): Flow<List<NewsItemEntity>>
+
+    @Query("SELECT * FROM market_news WHERE id = :id LIMIT 1")
+    suspend fun byId(id: String): NewsItemEntity?
+
     @Query("DELETE FROM market_news WHERE publishedAtMillis < :cutoff")
     suspend fun deleteOlderThan(cutoff: Long)
 }
 
 @Dao
-interface TrackedTickerDao {
+abstract class TrackedTickerDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun upsertAll(rows: List<TrackedTickerEntity>)
+    abstract suspend fun upsertAll(rows: List<TrackedTickerEntity>)
 
     @Query("SELECT * FROM tracked_tickers ORDER BY ticker ASC")
-    suspend fun allTickers(): List<TrackedTickerEntity>
+    abstract suspend fun allTickers(): List<TrackedTickerEntity>
+
+    @Query("SELECT COUNT(*) FROM tracked_tickers")
+    abstract fun observeCount(): Flow<Int>
+
+    @androidx.room.Transaction
+    open suspend fun replaceAll(rows: List<TrackedTickerEntity>) {
+        deleteAll()
+        upsertAll(rows)
+    }
 
     @Query("DELETE FROM tracked_tickers")
-    suspend fun deleteAll()
+    abstract suspend fun deleteAll()
 }
 
 @Dao
@@ -301,21 +431,40 @@ interface MarketRegimeDao {
 
     @Query("SELECT * FROM market_regime WHERE id = 1")
     suspend fun latest(): MarketRegimeEntity?
+
+    @Query("SELECT * FROM market_regime WHERE id = 1")
+    fun observe(): Flow<MarketRegimeEntity?>
 }
 
 @Dao
-interface DailyPriceDao {
+abstract class DailyPriceDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun upsertAll(rows: List<DailyPriceEntity>)
+    abstract suspend fun upsertAll(rows: List<DailyPriceEntity>)
 
     @Query("SELECT * FROM daily_prices WHERE ticker = :ticker ORDER BY date DESC LIMIT :limit")
-    suspend fun latest(ticker: String, limit: Int = 260): List<DailyPriceEntity>
+    abstract suspend fun latest(ticker: String, limit: Int = 260): List<DailyPriceEntity>
 
     @Query("SELECT COUNT(*) FROM daily_prices")
-    suspend fun rowCount(): Int
+    abstract suspend fun rowCount(): Int
 
     @Query("SELECT * FROM daily_prices WHERE date = :date")
-    suspend fun forDate(date: String): List<DailyPriceEntity>
+    abstract suspend fun forDate(date: String): List<DailyPriceEntity>
+
+    @Query("SELECT MAX(fetchedAtMillis) FROM daily_prices WHERE ticker = :ticker")
+    abstract suspend fun lastFetchedAt(ticker: String): Long?
+
+    @Query("DELETE FROM daily_prices WHERE ticker = :ticker")
+    abstract suspend fun deleteTicker(ticker: String)
+
+    @androidx.room.Transaction
+    open suspend fun replaceTicker(ticker: String, rows: List<DailyPriceEntity>) {
+        deleteTicker(ticker)
+        upsertAll(rows)
+    }
+
+    /** Keeps roughly two years per ticker so the cache cannot grow without bound. */
+    @Query("DELETE FROM daily_prices WHERE date < :cutoffDate")
+    abstract suspend fun deleteOlderThan(cutoffDate: String)
 }
 
 @Dao
@@ -330,11 +479,19 @@ interface TechnicalSnapshotDao {
 
     @Query("SELECT * FROM technical_snapshots WHERE ticker = :ticker ORDER BY asOf DESC LIMIT 1")
     suspend fun latest(ticker: String): TechnicalSnapshotEntity?
+
+    @Query("""SELECT * FROM technical_snapshots s
+        WHERE s.asOf = (SELECT MAX(x.asOf) FROM technical_snapshots x WHERE x.ticker = s.ticker)
+        ORDER BY s.ticker ASC""")
+    fun observeAllLatest(): Flow<List<TechnicalSnapshotEntity>>
+
+    @Query("DELETE FROM technical_snapshots WHERE asOf < :cutoffDate")
+    suspend fun deleteOlderThan(cutoffDate: String)
 }
 
 @Database(
-    entities = [DailyPriceEntity::class, TechnicalSnapshotEntity::class, MarketRegimeEntity::class, TrackedTickerEntity::class, NewsItemEntity::class, NewsAnalysisEntity::class, TradeJournalEntity::class, PaperTradeEntity::class, PaperTradeEventEntity::class, PredictionSnapshotEntity::class],
-    version = 11,
+    entities = [DailyPriceEntity::class, TechnicalSnapshotEntity::class, MarketRegimeEntity::class, TrackedTickerEntity::class, NewsItemEntity::class, NewsAnalysisEntity::class, TradeJournalEntity::class, PaperTradeEntity::class, PaperTradeEventEntity::class, PredictionSnapshotEntity::class, ScanRunEntity::class, AppEventEntity::class],
+    version = 12,
     exportSchema = false
 )
 abstract class HalleyDatabase : RoomDatabase() {
@@ -348,10 +505,13 @@ abstract class HalleyDatabase : RoomDatabase() {
     abstract fun paperTradeDao(): PaperTradeDao
     abstract fun paperTradeEventDao(): PaperTradeEventDao
     abstract fun predictionSnapshotDao(): PredictionSnapshotDao
+    abstract fun scanRunDao(): ScanRunDao
+    abstract fun appEventDao(): AppEventDao
 
     companion object {
         @Volatile private var INSTANCE: HalleyDatabase? = null
-        private val MIGRATION_1_2 = object : Migration(1, 2) {
+        const val DATABASE_NAME = "halley_mobile.db"
+        internal val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL(
                     """CREATE TABLE IF NOT EXISTS technical_snapshots (
@@ -371,7 +531,7 @@ abstract class HalleyDatabase : RoomDatabase() {
                 )
             }
         }
-        private val MIGRATION_2_3 = object : Migration(2, 3) {
+        internal val MIGRATION_2_3 = object : Migration(2, 3) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE technical_snapshots ADD COLUMN bollingerSqueeze INTEGER NOT NULL DEFAULT 0")
                 db.execSQL("ALTER TABLE technical_snapshots ADD COLUMN obvTrend TEXT")
@@ -389,7 +549,7 @@ abstract class HalleyDatabase : RoomDatabase() {
             }
         }
 
-        private val MIGRATION_3_4 = object : Migration(3, 4) {
+        internal val MIGRATION_3_4 = object : Migration(3, 4) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("""CREATE TABLE IF NOT EXISTS market_regime (
                     id INTEGER NOT NULL PRIMARY KEY,
@@ -409,7 +569,7 @@ abstract class HalleyDatabase : RoomDatabase() {
             }
         }
 
-        private val MIGRATION_4_5 = object : Migration(4, 5) {
+        internal val MIGRATION_4_5 = object : Migration(4, 5) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("""CREATE TABLE IF NOT EXISTS tracked_tickers (
                     ticker TEXT NOT NULL PRIMARY KEY,
@@ -419,7 +579,7 @@ abstract class HalleyDatabase : RoomDatabase() {
             }
         }
 
-        private val MIGRATION_5_6 = object : Migration(5, 6) {
+        internal val MIGRATION_5_6 = object : Migration(5, 6) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("""CREATE TABLE IF NOT EXISTS market_news (
                     id TEXT NOT NULL PRIMARY KEY,
@@ -434,7 +594,7 @@ abstract class HalleyDatabase : RoomDatabase() {
             }
         }
 
-        private val MIGRATION_6_7 = object : Migration(6, 7) {
+        internal val MIGRATION_6_7 = object : Migration(6, 7) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("""CREATE TABLE IF NOT EXISTS news_analyses (
                     id TEXT NOT NULL PRIMARY KEY,
@@ -455,7 +615,7 @@ abstract class HalleyDatabase : RoomDatabase() {
             }
         }
 
-        private val MIGRATION_7_8 = object : Migration(7, 8) {
+        internal val MIGRATION_7_8 = object : Migration(7, 8) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("""CREATE TABLE IF NOT EXISTS trade_journal (
                     id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
@@ -473,7 +633,7 @@ abstract class HalleyDatabase : RoomDatabase() {
             }
         }
 
-        private val MIGRATION_8_9 = object : Migration(8, 9) {
+        internal val MIGRATION_8_9 = object : Migration(8, 9) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("""CREATE TABLE IF NOT EXISTS paper_trades (
                     id TEXT NOT NULL PRIMARY KEY,
@@ -507,7 +667,7 @@ abstract class HalleyDatabase : RoomDatabase() {
             }
         }
 
-        private val MIGRATION_9_10 = object : Migration(9, 10) {
+        internal val MIGRATION_9_10 = object : Migration(9, 10) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("""CREATE TABLE IF NOT EXISTS paper_trade_events (
                     id TEXT NOT NULL PRIMARY KEY,
@@ -528,7 +688,7 @@ abstract class HalleyDatabase : RoomDatabase() {
         }
 
 
-        private val MIGRATION_10_11 = object : Migration(10, 11) {
+        internal val MIGRATION_10_11 = object : Migration(10, 11) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("""CREATE TABLE IF NOT EXISTS prediction_snapshots (
                     tradeId TEXT NOT NULL PRIMARY KEY,
@@ -554,13 +714,77 @@ abstract class HalleyDatabase : RoomDatabase() {
             }
         }
 
+        internal val MIGRATION_11_12 = object : Migration(11, 12) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("""CREATE TABLE IF NOT EXISTS scan_runs (
+                    id TEXT NOT NULL PRIMARY KEY,
+                    triggerSource TEXT NOT NULL,
+                    startedAtMillis INTEGER NOT NULL,
+                    updatedAtMillis INTEGER NOT NULL,
+                    finishedAtMillis INTEGER,
+                    status TEXT NOT NULL,
+                    expectedCount INTEGER NOT NULL,
+                    processedCount INTEGER NOT NULL,
+                    analyzedCount INTEGER NOT NULL,
+                    cachedCount INTEGER NOT NULL,
+                    failedCount INTEGER NOT NULL,
+                    staleCount INTEGER NOT NULL,
+                    criticalCount INTEGER NOT NULL,
+                    signalCount INTEGER NOT NULL,
+                    benchmarkDate TEXT,
+                    nextOffset INTEGER NOT NULL,
+                    message TEXT NOT NULL
+                )""")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_scan_runs_startedAtMillis ON scan_runs(startedAtMillis)")
+                db.execSQL("""CREATE TABLE IF NOT EXISTS app_events (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    createdAtMillis INTEGER NOT NULL,
+                    level TEXT NOT NULL,
+                    source TEXT NOT NULL,
+                    message TEXT NOT NULL
+                )""")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_app_events_createdAtMillis ON app_events(createdAtMillis)")
+                installImmutabilityTriggers(db)
+            }
+        }
+
+        val ALL_MIGRATIONS: Array<Migration> = arrayOf(
+            MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6,
+            MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12
+        )
+
+        /**
+         * Prediction evidence and lifecycle events are an audit trail: SQLite itself refuses any
+         * UPDATE or DELETE on them, so no future code path can silently rewrite history.
+         */
+        internal fun installImmutabilityTriggers(db: SupportSQLiteDatabase) {
+            listOf("prediction_snapshots", "paper_trade_events").forEach { table ->
+                db.execSQL("""CREATE TRIGGER IF NOT EXISTS ${table}_no_update BEFORE UPDATE ON $table
+                    BEGIN SELECT RAISE(ABORT, '$table is append-only'); END""")
+                db.execSQL("""CREATE TRIGGER IF NOT EXISTS ${table}_no_delete BEFORE DELETE ON $table
+                    BEGIN SELECT RAISE(ABORT, '$table is append-only'); END""")
+            }
+        }
+
+        internal val immutabilityCallback = object : RoomDatabase.Callback() {
+            override fun onOpen(db: SupportSQLiteDatabase) {
+                installImmutabilityTriggers(db)
+            }
+        }
+
+        fun build(context: Context, name: String? = DATABASE_NAME): HalleyDatabase {
+            val builder = if (name == null) {
+                Room.inMemoryDatabaseBuilder(context.applicationContext, HalleyDatabase::class.java)
+            } else {
+                Room.databaseBuilder(context.applicationContext, HalleyDatabase::class.java, name)
+            }
+            // No destructive fallback: a missing migration must fail loudly instead of wiping user data.
+            return builder.addMigrations(*ALL_MIGRATIONS).addCallback(immutabilityCallback).build()
+        }
+
         fun get(context: Context): HalleyDatabase =
             INSTANCE ?: synchronized(this) {
-                INSTANCE ?: Room.databaseBuilder(
-                    context.applicationContext,
-                    HalleyDatabase::class.java,
-                    "halley_mobile.db"
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11).build().also { INSTANCE = it }
+                INSTANCE ?: build(context).also { INSTANCE = it }
             }
     }
 }

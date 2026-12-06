@@ -249,16 +249,23 @@ object TechnicalAnalysis {
             val gap = ChronoUnit.DAYS.between(LocalDate.parse(previous.date), LocalDate.parse(current.date))
             if (gap > 10) warnings += "Fiyat serisinde $gap günlük boşluk: işlem durması veya veri eksiği olabilir"
         }
-        bars.takeLast(252).zipWithNext().forEachIndexed { index, (previous, current) ->
+        // Python parity: compare bars[-253:-1] with bars[-252:] (252 day-over-day changes, last 60 are "recent").
+        val changeWindow = bars.takeLast(253).zipWithNext()
+        changeWindow.forEachIndexed { index, (previous, current) ->
             if (previous.close > 0.0) {
                 val change = current.close / previous.close - 1.0
                 if (abs(change) > DAILY_LIMIT) {
-                    val recent = index >= bars.takeLast(252).size - 60
+                    val recent = index >= changeWindow.size - 60
                     warnings += "${current.date} tarihinde günlük fiyat değişimi %${"%.0f".format(change * 100.0)}: düzeltilmemiş bölünme veya veri hatası kontrol edilmeli" +
                         if (recent) "; son 60 günde, seviyeler güvenilmez" else ""
                     if (recent) critical = true
                 }
             }
+        }
+        val inconsistentRecent = bars.takeLast(60).count { !MarketDataGuard.isConsistent(it) }
+        if (inconsistentRecent > 0) {
+            warnings += "Son 60 günde $inconsistentRecent mumda tutarsız OHLC/hacim verisi var; seviyeler güvenilmez"
+            critical = true
         }
         if (bars.last().open == null || bars.last().high == null || bars.last().low == null) {
             warnings += "Son günün açılış/yüksek/düşük verisi eksik"
