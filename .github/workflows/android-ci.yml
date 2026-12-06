@@ -40,3 +40,11 @@ jobs:
 
       - name: Run unit tests and assemble debug APK
         run: gradle -p android testDebugUnitTest assembleDebug
+
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: halley-android-debug-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
