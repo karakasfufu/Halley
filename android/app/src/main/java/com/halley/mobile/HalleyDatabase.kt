@@ -6,6 +6,7 @@ import androidx.room.ColumnInfo
 import androidx.room.Database
 import androidx.room.Entity
 import androidx.room.Insert
+import androidx.room.Index
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Room
@@ -153,7 +154,7 @@ data class PaperTradeEntity(
     val updatedAtMillis: Long
 )
 
-@Entity(tableName = "paper_trade_events")
+@Entity(tableName = "paper_trade_events", indices = [Index(value = ["tradeId"]), Index(value = ["createdAtMillis"])])
 data class PaperTradeEventEntity(
     @androidx.room.PrimaryKey val id: String,
     val tradeId: String,
