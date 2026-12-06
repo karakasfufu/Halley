@@ -28,13 +28,13 @@ This directory contains the first native Android implementation scaffold for the
 
 ## Current limitations
 
-- This is an early scaffold, not a release APK.
-- The first GitHub Actions attempt stopped during Android SDK setup because the setup action requested the removed legacy `tools` package; it did not reach Gradle or compile the app. The workflow was corrected to install `platform-tools` only, then SDK 35. A new successful run is still required before treating the project as build-verified.
+- This is a development build, not a production release. The GitHub Actions workflow has successfully run unit tests and assembled a debug APK for commit `2cd0f399c98d75dc67cb64a1a76105b58718d290`; later backtest changes require their own green CI run before they are considered verified.
+- The Android CI workflow uses JDK 17, Android SDK 35 and Gradle 8.9. It runs unit tests and assembles a debug APK, then uploads the APK as a temporary workflow artifact.
 - Full-universe scanning depends on KAP's Excel endpoint being reachable and Yahoo Finance accepting sequential symbol requests. Yahoo rate limits or delisted symbols can still leave partial scan coverage; the app retains cached tickers and bars.
 - The Python project's current `regime.py` is a deterministic trend/volatility/breadth classifier, not a Hidden Markov Model; that current classifier is ported. A separate HMM model is not present in the current Python `main` implementation.
 - Risk controls and conditional breakout/pullback/support entry scenarios are ported, but they require a positive news context. A manual on-device trade journal records entry, quantity, optional SL/TP, exit and gross P/L. KAP/RSS ingestion, AI news scoring/second opinion, corporate-event and macro-calendar risk enrichment are not yet ported.
 - A first generic SMA 20/50 historical backtest is now ported and shown for THYAO. It is not yet a parity port of the Python KAP event pilot or the full Halley strategy. Automatic virtual trade evaluation, immutable prediction ledger, calibration and portfolio-level performance reporting remain outstanding. The real-trade journal is manual and does not automatically evaluate open positions against daily bars.
-- Python uses the BIST trading calendar for stale-data checks; the current Android check counts weekdays and does not yet account for exchange holidays. Exact Python/Kotlin parity is therefore not yet certified.
+- The Android BIST calendar contains configured holidays and half-day/session rules, but its coverage beyond the currently encoded dates is incomplete. Exact Python/Kotlin calendar parity is not yet certified.
 - Local scan-complete notifications are implemented. Continuous foreground watch mode is not implemented. Android may restrict indefinite background execution; the app must not promise uninterrupted 24/7 work.
 - Yahoo Finance's chart endpoint is unofficial and can change, rate-limit, delay or deny access. Validate data freshness and source health before using any analysis output.
 - The app does not submit broker orders.
