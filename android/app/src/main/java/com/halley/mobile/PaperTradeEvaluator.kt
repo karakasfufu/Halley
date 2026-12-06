@@ -146,6 +146,16 @@ object PaperTradeEvaluator {
                     halfSold = true
                     stop = entry
                     events += "${bar.date} TP1 açılışta; stop giriş fiyatına çekildi"
+                    when {
+                        l <= entry -> {
+                            legs += PaperExitLeg(0.5, entry, "Başabaş stop (aynı mum)")
+                            break
+                        }
+                        h >= record.takeProfit2 -> {
+                            legs += PaperExitLeg(0.5, record.takeProfit2, "TP2 (aynı mum)")
+                            break
+                        }
+                    }
                     continue
                 }
                 halfSold && o >= record.takeProfit2 -> {
@@ -161,6 +171,16 @@ object PaperTradeEvaluator {
                     halfSold = true
                     stop = entry
                     events += "${bar.date} TP1 görüldü; stop giriş fiyatına çekildi"
+                    when {
+                        l <= entry -> {
+                            legs += PaperExitLeg(0.5, entry, "Başabaş stop (aynı mum)")
+                            break
+                        }
+                        h >= record.takeProfit2 -> {
+                            legs += PaperExitLeg(0.5, record.takeProfit2, "TP2 (aynı mum)")
+                            break
+                        }
+                    }
                     continue
                 }
                 halfSold && h >= record.takeProfit2 -> {
