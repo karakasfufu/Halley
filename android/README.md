@@ -13,7 +13,7 @@ This directory contains the first native Android implementation scaffold for the
 
 - Kotlin + Jetpack Compose dark dashboard.
 - Yahoo Finance daily chart adapter for BIST `.IS` symbols.
-- Room/SQLite local OHLCV and technical-snapshot storage, including a v2-to-v3 migration for expanded analysis fields.
+- Room/SQLite local OHLCV, technical snapshots, news, AI analysis, real-trade journal and virtual-trade ledger, with sequential schema migrations through version 9.
 - SMA, EMA, Wilder RSI, MACD, ATR, ADX, Bollinger Bands and squeeze detection.
 - Volume ratio, OBV direction, estimated average daily traded value (close × volume), 20/60-day support and resistance, prior support levels, 52-week high/low, swing low, and benchmark-relative strength.
 - Basic data-quality checks for stale weekday data, large price gaps, unusual daily moves, missing OHLC, zero-volume days and locked daily candles.
@@ -27,6 +27,15 @@ This directory contains the first native Android implementation scaffold for the
 - Room-backed virtual-trade ledger with automatic creation from the latest fresh positive AI news analysis and the best eligible trade-plan scenario; each subsequent daily scan reevaluates open virtual trades against OHLC bars.
 - Virtual-trade lifecycle includes limit and confirmed-breakout entries, validity expiry, partial TP1, breakeven stop, TP2, 30-bar time exit, gap-aware stop exits, conservative same-candle handling and estimated transaction costs. The dashboard shows open/closed virtual records separately from the real manual journal.
 - JUnit coverage for indicator behavior, historical backtest, risk limits and virtual-trade entry/exit lifecycle.
+
+## Virtual-trade workflow
+
+1. Run the initial/full BIST scan so the local universe, prices and news are populated.
+2. Add the user's OpenAI API key and manually run news analysis. AI analysis is optional and may incur API charges.
+3. Run a new full scan after the latest ticker-level news analysis is saved. A new virtual record is created only if the newest analysis is positive, has a score of at least 1.5, is at most three days old, and the technical trade-plan engine finds an eligible scenario.
+4. Later daily scans reevaluate open virtual records against the fetched OHLC bars. Refresh the dashboard to view the separate virtual-trade section and summary.
+
+A virtual trade is a simulation, not an exchange order. Historical OHLC bars cannot establish the exact intraday order of fills; the evaluator uses conservative assumptions and a configurable default estimated round-trip cost of 0.30%. The real trade journal remains separate and manual.
 
 ## Current limitations
 
