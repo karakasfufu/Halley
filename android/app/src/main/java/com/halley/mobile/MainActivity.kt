@@ -1,6 +1,9 @@
 package com.halley.mobile
 
 import android.os.Bundle
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Arrangement
@@ -38,6 +41,11 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         ScanScheduler.schedule(this)
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 4102)
+        }
         setContent { HalleyTheme { DashboardScreen() } }
     }
 }
@@ -60,9 +68,13 @@ private fun DashboardScreen() {
     var status by remember { mutableStateOf("Henüz veri alınmadı") }
     var latest by remember { mutableStateOf("Günlük tarama planlandı") }
     var analysis by remember { mutableStateOf<TechnicalSnapshot?>(null) }
+    var regimeSummary by remember { mutableStateOf("Piyasa rejimi henüz hesaplanmadı") }
 
     val context = androidx.compose.ui.platform.LocalContext.current
     LaunchedEffect(Unit) {
+        try {
+            HalleyDatabase.get(context).marketRegimeDao().latest()?.let { regimeSummary = it.summary }
+        } catch (_: Exception) { }
         try {
             val bars = YahooFinanceClient().dailyBars("THYAO")
             val last = bars.lastOrNull()
@@ -128,6 +140,19 @@ private fun DashboardScreen() {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                     MetricCard("PİYASA", "BIST 100", "Endeks bağlantısı sırada", Modifier.weight(1f))
                     MetricCard("TARAMA", "Günlük", "WorkManager", Modifier.weight(1f))
+                }
+            }
+            item {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFF172438)),
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(Modifier.padding(16.dp)) {
+                        Text("PİYASA REJİMİ", color = Color(0xFF9AA8BC), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.height(6.dp))
+                        Text(regimeSummary, color = Color.White, fontSize = 13.sp)
+                    }
                 }
             }
             item {
