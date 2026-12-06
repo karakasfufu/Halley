@@ -71,6 +71,7 @@ private fun DashboardScreen() {
     var tradePlan by remember { mutableStateOf<TradePlanResult?>(null) }
     var regimeSummary by remember { mutableStateOf("Piyasa rejimi henüz hesaplanmadı") }
     var scannedSnapshots by remember { mutableStateOf<List<TechnicalSnapshotEntity>>(emptyList()) }
+    var newsItems by remember { mutableStateOf<List<NewsItemEntity>>(emptyList()) }
 
     val context = androidx.compose.ui.platform.LocalContext.current
     LaunchedEffect(Unit) {
@@ -78,6 +79,7 @@ private fun DashboardScreen() {
             val db = HalleyDatabase.get(context)
             db.marketRegimeDao().latest()?.let { regimeSummary = it.summary }
             scannedSnapshots = db.technicalSnapshotDao().allLatest()
+            newsItems = db.newsDao().latest(40)
         } catch (_: Exception) { }
         try {
             val bars = YahooFinanceClient().dailyBars("THYAO")
@@ -158,6 +160,29 @@ private fun DashboardScreen() {
                         Text("PİYASA REJİMİ", color = Color(0xFF9AA8BC), fontSize = 11.sp, fontWeight = FontWeight.Bold)
                         Spacer(Modifier.height(6.dp))
                         Text(regimeSummary, color = Color.White, fontSize = 13.sp)
+                    }
+                }
+            }
+            item {
+                Text("SON HABERLER", color = Color(0xFF9AA8BC), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            }
+            if (newsItems.isEmpty()) {
+                item {
+                    Text("RSS haberleri ilk taramada indirilecek.", color = Color(0xFF9AA8BC), fontSize = 12.sp)
+                }
+            } else {
+                items(newsItems.take(12), key = { it.id }) { news ->
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = Color(0xFF141E2E)),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Text(news.title, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                            Text("${news.source} · ${news.matchedTickersCsv.ifBlank { "Hisse eşleşmesi yok" }}",
+                                color = Color(0xFF7DD3A7), fontSize = 10.sp)
+                            if (news.summary.isNotBlank()) Text(news.summary, color = Color(0xFF9AA8BC), fontSize = 11.sp)
+                        }
                     }
                 }
             }
