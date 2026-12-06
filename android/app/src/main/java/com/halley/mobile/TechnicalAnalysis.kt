@@ -64,6 +64,7 @@ object TechnicalAnalysis {
         if (values.size < period) null else values.takeLast(period).average()
 
     private fun ema(values: List<Double>, period: Int): Double? {
+        // Python technical.py ema(): seed with the first period's SMA, then apply EMA.
         if (values.size < period) return null
         val alpha = 2.0 / (period + 1.0)
         var value = values.take(period).average()
