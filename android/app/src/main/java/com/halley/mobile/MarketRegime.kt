@@ -54,7 +54,7 @@ object MarketRegime {
 
         val volatilitySeries = bars.takeLast(300).indices.mapNotNull { index ->
             val end = index + 1
-            if (end < 21) null else atrPercent(bars.takeLast(300).take(end))
+            if (end < 21) null else atrPercent(bars.takeLast(300).take(end).takeLast(21))
         }.takeLast(252)
         val currentVolatility = volatilitySeries.lastOrNull()
         val percentile = currentVolatility?.let { current ->
