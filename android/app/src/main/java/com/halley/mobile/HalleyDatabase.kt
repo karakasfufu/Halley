@@ -53,6 +53,24 @@ data class TechnicalSnapshotEntity(
     @ColumnInfo(defaultValue = "''") val notes: String
 )
 
+@Entity(tableName = "news_analyses")
+data class NewsAnalysisEntity(
+    @androidx.room.PrimaryKey val id: String,
+    val newsId: String,
+    val ticker: String,
+    val direction: Int,
+    val impact: Int,
+    val confidence: Double,
+    val persistence: String,
+    val score: Double,
+    val reason: String,
+    val summary: String,
+    val inputTokens: Int,
+    val outputTokens: Int,
+    val estimatedUsd: Double,
+    val analyzedAtMillis: Long
+)
+
 @Entity(tableName = "market_news")
 data class NewsItemEntity(
     @androidx.room.PrimaryKey val id: String,
@@ -88,6 +106,21 @@ data class MarketRegimeEntity(
     val summary: String,
     val calculatedAtMillis: Long
 )
+
+@Dao
+interface NewsAnalysisDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(rows: List<NewsAnalysisEntity>)
+
+    @Query("SELECT * FROM news_analyses ORDER BY analyzedAtMillis DESC LIMIT :limit")
+    suspend fun latest(limit: Int = 100): List<NewsAnalysisEntity>
+
+    @Query("SELECT COALESCE(SUM(estimatedUsd), 0) FROM news_analyses WHERE analyzedAtMillis >= :since")
+    suspend fun spendSince(since: Long): Double
+
+    @Query("SELECT id FROM news_analyses")
+    suspend fun existingIds(): List<String>
+}
 
 @Dao
 interface NewsDao {
@@ -150,8 +183,8 @@ interface TechnicalSnapshotDao {
 }
 
 @Database(
-    entities = [DailyPriceEntity::class, TechnicalSnapshotEntity::class, MarketRegimeEntity::class, TrackedTickerEntity::class, NewsItemEntity::class],
-    version = 6,
+    entities = [DailyPriceEntity::class, TechnicalSnapshotEntity::class, MarketRegimeEntity::class, TrackedTickerEntity::class, NewsItemEntity::class, NewsAnalysisEntity::class],
+    version = 7,
     exportSchema = false
 )
 abstract class HalleyDatabase : RoomDatabase() {
@@ -160,6 +193,7 @@ abstract class HalleyDatabase : RoomDatabase() {
     abstract fun marketRegimeDao(): MarketRegimeDao
     abstract fun trackedTickerDao(): TrackedTickerDao
     abstract fun newsDao(): NewsDao
+    abstract fun newsAnalysisDao(): NewsAnalysisDao
 
     companion object {
         @Volatile private var INSTANCE: HalleyDatabase? = null
@@ -246,13 +280,34 @@ abstract class HalleyDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("""CREATE TABLE IF NOT EXISTS news_analyses (
+                    id TEXT NOT NULL PRIMARY KEY,
+                    newsId TEXT NOT NULL,
+                    ticker TEXT NOT NULL,
+                    direction INTEGER NOT NULL,
+                    impact INTEGER NOT NULL,
+                    confidence REAL NOT NULL,
+                    persistence TEXT NOT NULL,
+                    score REAL NOT NULL,
+                    reason TEXT NOT NULL,
+                    summary TEXT NOT NULL,
+                    inputTokens INTEGER NOT NULL,
+                    outputTokens INTEGER NOT NULL,
+                    estimatedUsd REAL NOT NULL,
+                    analyzedAtMillis INTEGER NOT NULL
+                )""")
+            }
+        }
+
         fun get(context: Context): HalleyDatabase =
             INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
                     context.applicationContext,
                     HalleyDatabase::class.java,
                     "halley_mobile.db"
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6).build().also { INSTANCE = it }
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7).build().also { INSTANCE = it }
             }
     }
 }
@@ -318,4 +373,23 @@ fun MarketNewsItem.toEntity(fetchedAtMillis: Long): NewsItemEntity =
         summary = summary,
         matchedTickersCsv = matchedTickers.joinToString(","),
         fetchedAtMillis = fetchedAtMillis
+    )
+
+
+fun NewsAnalysisResult.toEntity(analyzedAtMillis: Long): NewsAnalysisEntity =
+    NewsAnalysisEntity(
+        id = "${newsId}_${ticker}",
+        newsId = newsId,
+        ticker = ticker,
+        direction = direction,
+        impact = impact,
+        confidence = confidence,
+        persistence = persistence,
+        score = score,
+        reason = reason,
+        summary = summary,
+        inputTokens = inputTokens,
+        outputTokens = outputTokens,
+        estimatedUsd = estimatedUsd,
+        analyzedAtMillis = analyzedAtMillis
     )
