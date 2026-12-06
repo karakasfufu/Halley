@@ -10,6 +10,8 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import androidx.work.workDataOf
+import kotlinx.coroutines.delay
 import java.time.LocalDate
 import java.util.concurrent.TimeUnit
 
@@ -19,54 +21,109 @@ class DailyScanWorker(
 ) : CoroutineWorker(appContext, params) {
     override suspend fun doWork(): Result {
         return try {
-            val client = YahooFinanceClient()
             val database = HalleyDatabase.get(applicationContext)
             val priceDao = database.dailyPriceDao()
             val snapshotDao = database.technicalSnapshotDao()
-            val sample = listOf("THYAO", "ASELS", "TUPRS", "GARAN", "AKBNK")
-            val fetchedAt = System.currentTimeMillis()
+            val tickerDao = database.trackedTickerDao()
+            val now = System.currentTimeMillis()
+            val cachedUniverse = tickerDao.allTickers()
+            val universeStale = cachedUniverse.isEmpty() ||
+                now - (cachedUniverse.maxOfOrNull { it.updatedAtMillis } ?: 0L) > TimeUnit.DAYS.toMillis(7)
 
-            val benchmark = try {
-                client.dailyBars("XU100")
-            } catch (_: Exception) {
-                emptyList()
+            if (universeStale) {
+                try {
+                    val companies = CompanyUniverseClient().fetchTickers()
+                    if (companies.isNotEmpty()) {
+                        tickerDao.deleteAll()
+                        tickerDao.upsertAll(companies.map {
+                            TrackedTickerEntity(it.ticker, it.companyName, now)
+                        })
+                    }
+                } catch (_: Exception) {
+                    // Preserve the last known KAP universe; never erase a working cache on refresh failure.
+                }
             }
-            if (benchmark.isNotEmpty()) {
-                priceDao.upsertAll(benchmark.toEntities("XU100", fetchedAt))
+
+            val cachedTickers = tickerDao.allTickers()
+            val tickers = cachedTickers.map { it.ticker }.ifEmpty {
+                listOf("THYAO", "ASELS", "TUPRS", "GARAN", "AKBNK")
+            }
+            val batchSize = 25
+            val offset = inputData.getInt("offset", 0).coerceIn(0, tickers.size)
+            val batch = tickers.drop(offset).take(batchSize)
+            val client = YahooFinanceClient()
+            val fetchedAt = now
+
+            val benchmark = if (offset == 0) {
+                try {
+                    client.dailyBars("XU100").also {
+                        if (it.isNotEmpty()) priceDao.upsertAll(it.toEntities("XU100", fetchedAt))
+                    }
+                } catch (_: Exception) {
+                    emptyList()
+                }
+            } else {
+                priceDao.latest("XU100", 520).asReversed().map {
+                    DailyBar(it.date, it.open, it.high, it.low, it.close, it.volume)
+                }
             }
 
             var totalRows = benchmark.size
             val snapshots = mutableListOf<TechnicalSnapshotEntity>()
-            val scannedBars = mutableListOf<List<DailyBar>>()
-            for (ticker in sample) {
-                val bars = client.dailyBars(ticker)
-                if (bars.isEmpty()) continue
-                priceDao.upsertAll(bars.toEntities(ticker, fetchedAt))
-                scannedBars += bars
-                totalRows += bars.size
-
-                val analysis = TechnicalAnalysis.analyze(
-                    ticker = ticker,
-                    inputBars = bars,
-                    benchmark = benchmark.takeIf { it.isNotEmpty() },
-                    today = LocalDate.now()
-                )
-                if (analysis != null) snapshots += analysis.toEntity(fetchedAt)
+            for ((index, ticker) in batch.withIndex()) {
+                try {
+                    val bars = client.dailyBars(ticker)
+                    if (bars.isNotEmpty()) {
+                        priceDao.upsertAll(bars.toEntities(ticker, fetchedAt))
+                        totalRows += bars.size
+                        val analysis = TechnicalAnalysis.analyze(
+                            ticker = ticker,
+                            inputBars = bars,
+                            benchmark = benchmark.takeIf { it.isNotEmpty() },
+                            today = LocalDate.now()
+                        )
+                        if (analysis != null) snapshots += analysis.toEntity(fetchedAt)
+                    }
+                } catch (_: Exception) {
+                    // A single delisted, suspended or rate-limited symbol must not stop the rest of the batch.
+                }
+                if (index < batch.lastIndex) delay(180)
             }
             if (snapshots.isNotEmpty()) snapshotDao.upsertAll(snapshots)
 
-            val regime = if (benchmark.isNotEmpty()) {
-                MarketRegime.analyze(benchmark, scannedBars)?.also {
-                    database.marketRegimeDao().save(it.toEntity(fetchedAt))
+            val nextOffset = offset + batch.size
+            val hasMore = nextOffset < tickers.size
+            if (hasMore) {
+                val constraints = Constraints.Builder()
+                    .setRequiredNetworkType(NetworkType.CONNECTED)
+                    .build()
+                val next = OneTimeWorkRequestBuilder<DailyScanWorker>()
+                    .setConstraints(constraints)
+                    .setInputData(workDataOf("offset" to nextOffset))
+                    .build()
+                WorkManager.getInstance(applicationContext).enqueueUniqueWork(
+                    "halley_universe_batch_$nextOffset",
+                    ExistingWorkPolicy.REPLACE,
+                    next
+                )
+            } else if (benchmark.isNotEmpty()) {
+                val benchmarkDate = benchmark.last().date
+                val sameDayRows = priceDao.forDate(benchmarkDate)
+                val allConstituents = sameDayRows
+                    .filter { it.ticker != "XU100" }
+                    .groupBy { it.ticker }
+                    .values
+                    .map { rows ->
+                        rows.map { DailyBar(it.date, it.open, it.high, it.low, it.close, it.volume) }
+                    }
+                val regime = MarketRegime.analyze(benchmark, allConstituents)
+                if (regime != null) database.marketRegimeDao().save(regime.toEntity(fetchedAt))
+                if (totalRows > 0 || snapshots.isNotEmpty()) {
+                    MarketNotification.showScanComplete(applicationContext, tickers.size, regime)
                 }
-            } else null
-
-            if (totalRows == 0) {
-                Result.retry()
-            } else {
-                MarketNotification.showScanComplete(applicationContext, snapshots.size, regime)
-                Result.success()
             }
+
+            if (totalRows == 0 && snapshots.isEmpty()) Result.retry() else Result.success()
         } catch (_: Exception) {
             Result.retry()
         }
