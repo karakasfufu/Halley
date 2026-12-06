@@ -97,7 +97,36 @@ class DailyScanWorker(
                                 val paperDao = database.paperTradeDao()
                                 paperDao.openForTicker(ticker).forEach { existing ->
                                     val evaluation = PaperTradeEvaluator.evaluate(existing.toRecord(), bars)
-                                    paperDao.upsert(existing.applyEvaluation(evaluation, fetchedAt))
+                                    val updated = existing.applyEvaluation(evaluation, fetchedAt)
+                                    val changed = existing.status != updated.status ||
+                                        existing.entryPrice != updated.entryPrice ||
+                                        existing.netReturnPercent != updated.netReturnPercent ||
+                                        existing.outcome != updated.outcome ||
+                                        existing.eventsSummary != updated.eventsSummary
+                                    paperDao.upsert(updated)
+                                    if (changed) {
+                                        val eventType = when {
+                                            existing.entryPrice == null && updated.entryPrice != null -> "giris_gerceklesti"
+                                            updated.status == "kapandı" -> "islem_kapandi"
+                                            updated.status == "iptal" -> "sinyal_iptal"
+                                            else -> "durum_guncellendi"
+                                        }
+                                        database.paperTradeEventDao().append(
+                                            PaperTradeEventEntity(
+                                                id = "${existing.id}_${fetchedAt}_${eventType}",
+                                                tradeId = existing.id,
+                                                ticker = existing.ticker,
+                                                eventDate = updated.entryDate ?: updated.exitDate ?: updated.signalDate,
+                                                eventType = eventType,
+                                                status = updated.status,
+                                                entryPrice = updated.entryPrice,
+                                                netReturnPercent = updated.netReturnPercent,
+                                                outcome = updated.outcome,
+                                                detail = updated.eventsSummary.ifBlank { updated.status },
+                                                createdAtMillis = fetchedAt
+                                            )
+                                        )
+                                    }
                                 }
 
                                 val latestNewsAnalysis = database.newsAnalysisDao()
@@ -121,7 +150,7 @@ class DailyScanWorker(
                                             it.quality != "uygulanamaz"
                                     }
                                     if (plan.available && scenario != null) {
-                                        val paperId = "${ticker}_${analysis.asOf}_${scenario.type}"
+                                        val paperId = "${ticker}_${analysis.asOf}"
                                         if (paperDao.findId(paperId) == null) {
                                             val record = PaperTradeRecord(
                                                 ticker = ticker,
@@ -136,7 +165,23 @@ class DailyScanWorker(
                                                 validityBars = scenario.validityDays
                                             )
                                             val evaluation = PaperTradeEvaluator.evaluate(record, bars)
-                                            paperDao.upsert(record.toEntity(paperId, evaluation, fetchedAt))
+                                            val savedTrade = record.toEntity(paperId, evaluation, fetchedAt)
+                                            paperDao.upsert(savedTrade)
+                                            database.paperTradeEventDao().append(
+                                                PaperTradeEventEntity(
+                                                    id = "${paperId}_${fetchedAt}_sinyal_olustu",
+                                                    tradeId = paperId,
+                                                    ticker = ticker,
+                                                    eventDate = analysis.asOf,
+                                                    eventType = "sinyal_olustu",
+                                                    status = savedTrade.status,
+                                                    entryPrice = savedTrade.entryPrice,
+                                                    netReturnPercent = savedTrade.netReturnPercent,
+                                                    outcome = savedTrade.outcome,
+                                                    detail = "Olumlu ve güncel haber + teknik plan koşullarıyla sanal sinyal oluşturuldu",
+                                                    createdAtMillis = fetchedAt
+                                                )
+                                            )
                                         }
                                     }
                                 }
