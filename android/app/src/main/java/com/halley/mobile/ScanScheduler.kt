@@ -167,6 +167,19 @@ class DailyScanWorker(
                                             val evaluation = PaperTradeEvaluator.evaluate(record, bars)
                                             val savedTrade = record.toEntity(paperId, evaluation, fetchedAt)
                                             paperDao.upsert(savedTrade)
+                                            val signalBar = bars.lastOrNull { it.date == analysis.asOf } ?: bars.last()
+                                            database.predictionSnapshotDao().append(
+                                                PredictionSnapshotFactory.create(
+                                                    tradeId = paperId,
+                                                    analysis = analysis,
+                                                    bar = signalBar,
+                                                    news = freshPositiveNews,
+                                                    scenario = scenario,
+                                                    regime = database.marketRegimeDao().latest(),
+                                                    fetchedAtMillis = fetchedAt,
+                                                    capturedAtMillis = fetchedAt
+                                                )
+                                            )
                                             database.paperTradeEventDao().append(
                                                 PaperTradeEventEntity(
                                                     id = "${paperId}_${fetchedAt}_sinyal_olustu",
