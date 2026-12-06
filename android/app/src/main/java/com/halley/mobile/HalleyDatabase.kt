@@ -53,6 +53,21 @@ data class TechnicalSnapshotEntity(
     @ColumnInfo(defaultValue = "''") val notes: String
 )
 
+@Entity(tableName = "trade_journal")
+data class TradeJournalEntity(
+    @androidx.room.PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val ticker: String,
+    val entryPrice: Double,
+    val quantity: Double,
+    val entryDate: String,
+    val stopLoss: Double?,
+    val takeProfit: Double?,
+    val exitPrice: Double?,
+    val exitDate: String?,
+    val notes: String,
+    val createdAtMillis: Long
+)
+
 @Entity(tableName = "news_analyses")
 data class NewsAnalysisEntity(
     @androidx.room.PrimaryKey val id: String,
@@ -106,6 +121,18 @@ data class MarketRegimeEntity(
     val summary: String,
     val calculatedAtMillis: Long
 )
+
+@Dao
+interface TradeJournalDao {
+    @Insert
+    suspend fun insert(row: TradeJournalEntity): Long
+
+    @Query("SELECT * FROM trade_journal ORDER BY createdAtMillis DESC")
+    suspend fun all(): List<TradeJournalEntity>
+
+    @Query("UPDATE trade_journal SET exitPrice = :exitPrice, exitDate = :exitDate WHERE id = :id AND exitPrice IS NULL")
+    suspend fun close(id: Long, exitPrice: Double, exitDate: String): Int
+}
 
 @Dao
 interface NewsAnalysisDao {
@@ -183,8 +210,8 @@ interface TechnicalSnapshotDao {
 }
 
 @Database(
-    entities = [DailyPriceEntity::class, TechnicalSnapshotEntity::class, MarketRegimeEntity::class, TrackedTickerEntity::class, NewsItemEntity::class, NewsAnalysisEntity::class],
-    version = 7,
+    entities = [DailyPriceEntity::class, TechnicalSnapshotEntity::class, MarketRegimeEntity::class, TrackedTickerEntity::class, NewsItemEntity::class, NewsAnalysisEntity::class, TradeJournalEntity::class],
+    version = 8,
     exportSchema = false
 )
 abstract class HalleyDatabase : RoomDatabase() {
@@ -194,6 +221,7 @@ abstract class HalleyDatabase : RoomDatabase() {
     abstract fun trackedTickerDao(): TrackedTickerDao
     abstract fun newsDao(): NewsDao
     abstract fun newsAnalysisDao(): NewsAnalysisDao
+    abstract fun tradeJournalDao(): TradeJournalDao
 
     companion object {
         @Volatile private var INSTANCE: HalleyDatabase? = null
@@ -301,13 +329,31 @@ abstract class HalleyDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("""CREATE TABLE IF NOT EXISTS trade_journal (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    ticker TEXT NOT NULL,
+                    entryPrice REAL NOT NULL,
+                    quantity REAL NOT NULL,
+                    entryDate TEXT NOT NULL,
+                    stopLoss REAL,
+                    takeProfit REAL,
+                    exitPrice REAL,
+                    exitDate TEXT,
+                    notes TEXT NOT NULL,
+                    createdAtMillis INTEGER NOT NULL
+                )""")
+            }
+        }
+
         fun get(context: Context): HalleyDatabase =
             INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
                     context.applicationContext,
                     HalleyDatabase::class.java,
                     "halley_mobile.db"
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7).build().also { INSTANCE = it }
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8).build().also { INSTANCE = it }
             }
     }
 }
