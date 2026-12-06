@@ -108,6 +108,9 @@ interface DailyPriceDao {
 
     @Query("SELECT COUNT(*) FROM daily_prices")
     suspend fun rowCount(): Int
+
+    @Query("SELECT * FROM daily_prices WHERE date = :date")
+    suspend fun forDate(date: String): List<DailyPriceEntity>
 }
 
 @Dao
