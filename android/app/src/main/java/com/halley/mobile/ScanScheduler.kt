@@ -47,7 +47,9 @@ class DailyScanWorker(
             val cachedTickers = tickerDao.allTickers()
             if (inputData.getInt("offset", 0) == 0) {
                 try {
-                    val news = NewsFeedClient().fetchLatest(cachedTickers, now)
+                    val rssNews = NewsFeedClient().fetchLatest(cachedTickers, now)
+                    val kapNews = try { KapDisclosureClient().fetchRecent(cachedTickers, now) } catch (_: Exception) { emptyList() }
+                    val news = (rssNews + kapNews).distinctBy { it.id }
                     if (news.isNotEmpty()) database.newsDao().upsertAll(news.map { it.toEntity(now) })
                     database.newsDao().deleteOlderThan(now - TimeUnit.DAYS.toMillis(30))
                 } catch (_: Exception) { }
