@@ -491,6 +491,36 @@ private fun DashboardScreen() {
                         color = Color(0xFF7DD3A7), fontSize = 10.sp)
                 }
             }
+            if (paperTrades.isNotEmpty()) {
+                item {
+                    val closedPaper = paperTrades.filter { it.status == "kapandı" && it.netReturnPercent != null }
+                    val winners = closedPaper.count { (it.netReturnPercent ?: 0.0) > 0.0 }
+                    val averageNet = closedPaper.mapNotNull { it.netReturnPercent }.average().takeIf { closedPaper.isNotEmpty() }
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = Color(0xFF141E2E)),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Column {
+                                Text("Kapanan", color = Color(0xFF9AA8BC), fontSize = 9.sp)
+                                Text("${closedPaper.size}", color = Color.White, fontWeight = FontWeight.Bold)
+                            }
+                            Column {
+                                Text("Kazanma", color = Color(0xFF9AA8BC), fontSize = 9.sp)
+                                Text(if (closedPaper.isEmpty()) "-" else "${String.format(Locale.US, "%.1f", winners * 100.0 / closedPaper.size)}%",
+                                    color = Color.White, fontWeight = FontWeight.Bold)
+                            }
+                            Column {
+                                Text("Ort. net", color = Color(0xFF9AA8BC), fontSize = 9.sp)
+                                Text(averageNet?.let { "${String.format(Locale.US, "%.2f", it)}%" } ?: "-",
+                                    color = if ((averageNet ?: 0.0) >= 0.0) Color(0xFF7DD3A7) else Color(0xFFFF8A80),
+                                    fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+            }
             if (paperTrades.isEmpty()) {
                 item {
                     Text("Henüz sanal işlem yok. Uygun haber analizi yapıldıktan sonraki taramada olumlu haberle desteklenen senaryolar burada otomatik izlenir.",
