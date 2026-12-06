@@ -20,7 +20,8 @@ class PaperTradeEvaluatorTest {
             record(),
             listOf(
                 bar("2026-01-02", 101.0, 115.0, 99.0, 112.0),
-                bar("2026-01-03", 112.0, 121.0, 108.0, 119.0)
+                bar("2026-01-03", 112.0, 115.0, 108.0, 113.0),
+                bar("2026-01-04", 113.0, 121.0, 112.0, 120.0)
             )
         )
         assertEquals("kapandı", result.status)
