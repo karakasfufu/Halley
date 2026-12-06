@@ -1,8 +1,31 @@
 # Android Native Port Plan
 
-Status: architecture baseline only; no production Android code has been ported yet.
+Status: active implementation; first native Android milestone is in progress. Source parity, full backtest and device validation remain incomplete.
 Target branch: android-native-port
 Source project: Halley (BIST news radar and swing-trade analysis), currently Python 3.9 + Streamlit + SQLite.
+
+## Current implementation status
+
+Implemented in the current branch:
+- Kotlin/Compose dashboard and Room database with migrations through schema v8.
+- Yahoo daily OHLCV adapter and local cache.
+- SMA/EMA, RSI, MACD, ATR, ADX, Bollinger/squeeze, volume ratio, OBV direction, average traded value, support/resistance, 52-week range, swing low and relative strength.
+- Python reference-value tests for core indicator outputs.
+- BIST 2026 holidays, known 2027 fixed holidays, half-days and effective trading-date logic.
+- KAP company-list Excel import, cached local ticker universe, 25-symbol sequential scan batches.
+- KAP disclosure-list headlines and six RSS sources with ticker matching.
+- Optional manual gpt-5-mini news scoring using a user-provided API key encrypted by Android Keystore; local token/cost estimates and a default $10 monthly guard.
+- First-pass BIST trend/ATR-percentile/breadth regime classifier matching the current Python regime.py design.
+- Risk gates and breakout/pullback/support entry scenarios; positive news context is required before an entry plan is emitted.
+- Manual on-device trade journal, local scan-complete notifications, and GitHub Actions debug-APK build/test workflow.
+
+Not yet complete or validated:
+- The Android build currently has a known earlier compile failure in the trade-plan module; fixes were committed after that failed run, but a fresh successful CI run is still pending.
+- No APK artifact has yet been produced from the current head.
+- Full KAP detail-page/PDF attachment extraction, Python's two-stage news filter/deep analysis, second opinion, alias-based RSS matching, corporate-event and macro-calendar risk enrichment are not ported.
+- The Python event backtest/pilot, automatic virtual trade evaluation, immutable prediction ledger, opportunity ranking/ready screen, performance reports and calibration are not ported.
+- Continuous foreground watch mode, boot recovery, scan progress/status history, import/export and encrypted backup are not ported.
+- No Samsung device installation or real-network integration test has been performed.
 
 ## Product goal
 
