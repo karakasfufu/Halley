@@ -84,6 +84,17 @@ private fun DashboardScreen() {
     var scannedSnapshots by remember { mutableStateOf<List<TechnicalSnapshotEntity>>(emptyList()) }
     var newsItems by remember { mutableStateOf<List<NewsItemEntity>>(emptyList()) }
     var newsAnalysisRows by remember { mutableStateOf<List<NewsAnalysisEntity>>(emptyList()) }
+    var journalEntries by remember { mutableStateOf<List<TradeJournalEntity>>(emptyList()) }
+    var showJournalDialog by remember { mutableStateOf(false) }
+    var journalTicker by remember { mutableStateOf("THYAO") }
+    var journalEntryPrice by remember { mutableStateOf("") }
+    var journalQuantity by remember { mutableStateOf("") }
+    var journalStopLoss by remember { mutableStateOf("") }
+    var journalTakeProfit by remember { mutableStateOf("") }
+    var journalNotes by remember { mutableStateOf("") }
+    var journalError by remember { mutableStateOf<String?>(null) }
+    var closingJournalId by remember { mutableStateOf<Long?>(null) }
+    var journalExitPrice by remember { mutableStateOf("") }
     var showKeyDialog by remember { mutableStateOf(false) }
     var apiKeyInput by remember { mutableStateOf("") }
     var hasApiKey by remember { mutableStateOf(false) }
@@ -101,6 +112,7 @@ private fun DashboardScreen() {
             scannedSnapshots = db.technicalSnapshotDao().allLatest()
             newsItems = db.newsDao().latest(40)
             newsAnalysisRows = db.newsAnalysisDao().latest(40)
+            journalEntries = db.tradeJournalDao().all()
         } catch (_: Exception) { }
         try {
             val bars = withContext(Dispatchers.IO) { YahooFinanceClient().dailyBars("THYAO") }
@@ -417,6 +429,60 @@ private fun DashboardScreen() {
                 }
             }
             item {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("İŞLEM GÜNLÜĞÜ", color = Color(0xFF9AA8BC), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Button(onClick = {
+                        journalTicker = "THYAO"
+                        journalEntryPrice = ""
+                        journalQuantity = ""
+                        journalStopLoss = ""
+                        journalTakeProfit = ""
+                        journalNotes = ""
+                        journalError = null
+                        showJournalDialog = true
+                    }) { Text("İşlem ekle") }
+                }
+            }
+            if (journalEntries.isEmpty()) {
+                item { Text("Henüz işlem kaydı yok. Gerçek işlemlerini burada manuel takip edebilirsin.",
+                    color = Color(0xFF9AA8BC), fontSize = 11.sp) }
+            } else {
+                items(journalEntries, key = { "journal_${it.id}" }) { trade ->
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = Color(0xFF141E2E)),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text(trade.ticker, color = Color.White, fontWeight = FontWeight.Bold)
+                                Text(if (trade.exitPrice == null) "Açık" else "Kapandı",
+                                    color = if (trade.exitPrice == null) Color(0xFF7DD3A7) else Color(0xFF9AA8BC), fontSize = 11.sp)
+                            }
+                            Text("Giriş: ${String.format(Locale.US, "%.2f", trade.entryPrice)} TL · Adet: ${String.format(Locale.US, "%.2f", trade.quantity)}",
+                                color = Color(0xFF9AA8BC), fontSize = 11.sp)
+                            if (trade.exitPrice != null) {
+                                val pnl = (trade.exitPrice - trade.entryPrice) * trade.quantity
+                                val pct = (trade.exitPrice / trade.entryPrice - 1.0) * 100.0
+                                Text("Çıkış: ${String.format(Locale.US, "%.2f", trade.exitPrice)} TL · Net öncesi P/L: ${String.format(Locale.US, "%.2f", pnl)} TL (${String.format(Locale.US, "%.2f", pct)}%)",
+                                    color = if (pnl >= 0) Color(0xFF7DD3A7) else Color(0xFFFF8A80), fontSize = 11.sp)
+                            } else {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    if (trade.stopLoss != null) Text("SL ${String.format(Locale.US, "%.2f", trade.stopLoss)}", color = Color(0xFFFFC078), fontSize = 10.sp)
+                                    if (trade.takeProfit != null) Text("TP ${String.format(Locale.US, "%.2f", trade.takeProfit)}", color = Color(0xFF7DD3A7), fontSize = 10.sp)
+                                }
+                                Button(onClick = {
+                                    closingJournalId = trade.id
+                                    journalExitPrice = ""
+                                    journalError = null
+                                }) { Text("İşlemi kapat") }
+                            }
+                            if (trade.notes.isNotBlank()) Text(trade.notes, color = Color(0xFF7F8DA3), fontSize = 10.sp)
+                        }
+                    }
+                }
+            }
+            item {
                 Text("İZLEME LİSTESİ", color = Color(0xFF9AA8BC), fontSize = 12.sp, fontWeight = FontWeight.Bold)
             }
             if (scannedSnapshots.isEmpty()) {
@@ -463,6 +529,93 @@ private fun DashboardScreen() {
                 )
             }
         }
+    }
+    if (showJournalDialog) {
+        AlertDialog(
+            onDismissRequest = { showJournalDialog = false },
+            title = { Text("İşlem günlüğüne kayıt") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedTextField(value = journalTicker, onValueChange = { journalTicker = it.uppercase() }, label = { Text("Hisse kodu") }, singleLine = true)
+                    OutlinedTextField(value = journalEntryPrice, onValueChange = { journalEntryPrice = it }, label = { Text("Giriş fiyatı (TL)") }, singleLine = true)
+                    OutlinedTextField(value = journalQuantity, onValueChange = { journalQuantity = it }, label = { Text("Adet") }, singleLine = true)
+                    OutlinedTextField(value = journalStopLoss, onValueChange = { journalStopLoss = it }, label = { Text("Stop Loss (isteğe bağlı)") }, singleLine = true)
+                    OutlinedTextField(value = journalTakeProfit, onValueChange = { journalTakeProfit = it }, label = { Text("Take Profit (isteğe bağlı)") }, singleLine = true)
+                    OutlinedTextField(value = journalNotes, onValueChange = { journalNotes = it }, label = { Text("Not") }, maxLines = 2)
+                    journalError?.let { Text(it, color = Color(0xFFFF8A80), fontSize = 11.sp) }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val entry = journalEntryPrice.replace(",", ".").toDoubleOrNull()
+                    val qty = journalQuantity.replace(",", ".").toDoubleOrNull()
+                    val sl = journalStopLoss.replace(",", ".").toDoubleOrNull()
+                    val tp = journalTakeProfit.replace(",", ".").toDoubleOrNull()
+                    if (journalTicker.isBlank() || entry == null || entry <= 0.0 || qty == null || qty <= 0.0 ||
+                        (journalStopLoss.isNotBlank() && (sl == null || sl <= 0.0)) ||
+                        (journalTakeProfit.isNotBlank() && (tp == null || tp <= 0.0))) {
+                        journalError = "Hisse, pozitif giriş fiyatı ve adet gir. SL/TP alanları boş olabilir."
+                    } else {
+                        scope.launch {
+                            val rows = withContext(Dispatchers.IO) {
+                                val db = HalleyDatabase.get(context)
+                                db.tradeJournalDao().insert(
+                                    TradeJournalEntity(
+                                        ticker = journalTicker.trim(),
+                                        entryPrice = entry,
+                                        quantity = qty,
+                                        entryDate = LocalDate.now().toString(),
+                                        stopLoss = sl,
+                                        takeProfit = tp,
+                                        exitPrice = null,
+                                        exitDate = null,
+                                        notes = journalNotes.trim(),
+                                        createdAtMillis = System.currentTimeMillis()
+                                    )
+                                )
+                                db.tradeJournalDao().all()
+                            }
+                            journalEntries = rows
+                            showJournalDialog = false
+                        }
+                    }
+                }) { Text("Kaydet") }
+            },
+            dismissButton = { TextButton(onClick = { showJournalDialog = false }) { Text("İptal") } }
+        )
+    }
+    if (closingJournalId != null) {
+        AlertDialog(
+            onDismissRequest = { closingJournalId = null },
+            title = { Text("İşlemi kapat") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedTextField(value = journalExitPrice, onValueChange = { journalExitPrice = it },
+                        label = { Text("Çıkış fiyatı (TL)") }, singleLine = true)
+                    journalError?.let { Text(it, color = Color(0xFFFF8A80), fontSize = 11.sp) }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val exit = journalExitPrice.replace(",", ".").toDoubleOrNull()
+                    if (exit == null || exit <= 0.0) {
+                        journalError = "Pozitif bir çıkış fiyatı gir."
+                    } else {
+                        val id = closingJournalId!!
+                        scope.launch {
+                            val rows = withContext(Dispatchers.IO) {
+                                val db = HalleyDatabase.get(context)
+                                db.tradeJournalDao().close(id, exit, LocalDate.now().toString())
+                                db.tradeJournalDao().all()
+                            }
+                            journalEntries = rows
+                            closingJournalId = null
+                        }
+                    }
+                }) { Text("Kapat ve kaydet") }
+            },
+            dismissButton = { TextButton(onClick = { closingJournalId = null }) { Text("İptal") } }
+        )
     }
     if (showKeyDialog) {
         AlertDialog(
