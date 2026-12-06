@@ -35,7 +35,12 @@ class TradePlanAndRegimeTest {
     fun tradePlanBlocksCriticalPriceDataEvenWithPositiveNews() {
         val history = bars(260).toMutableList()
         val last = history.last()
-        history[history.lastIndex] = last.copy(date = LocalDate.parse(last.date).minusDays(10).toString())
+        history[history.lastIndex] = last.copy(
+            open = last.open!! * 1.2,
+            high = last.high!! * 1.2,
+            low = last.low!! * 1.2,
+            close = last.close * 1.2
+        )
         val snapshot = TechnicalAnalysis.analyze(
             "TEST", history, today = LocalDate.parse(last.date)
         )!!
