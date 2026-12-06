@@ -12,6 +12,10 @@ on:
       - ".github/workflows/android-ci.yml"
   workflow_dispatch:
 
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build-and-test:
     runs-on: ubuntu-latest
