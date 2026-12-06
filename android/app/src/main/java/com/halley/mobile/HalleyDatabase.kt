@@ -202,7 +202,9 @@ interface TechnicalSnapshotDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAll(rows: List<TechnicalSnapshotEntity>)
 
-    @Query("SELECT * FROM technical_snapshots ORDER BY asOf DESC, ticker ASC")
+    @Query("""SELECT * FROM technical_snapshots s
+        WHERE s.asOf = (SELECT MAX(x.asOf) FROM technical_snapshots x WHERE x.ticker = s.ticker)
+        ORDER BY s.ticker ASC""")
     suspend fun allLatest(): List<TechnicalSnapshotEntity>
 
     @Query("SELECT * FROM technical_snapshots WHERE ticker = :ticker ORDER BY asOf DESC LIMIT 1")
