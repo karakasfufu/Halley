@@ -19,6 +19,7 @@ This directory contains the first native Android implementation scaffold for the
 - Basic data-quality checks for stale weekday data, large price gaps, unusual daily moves, missing OHLC, zero-volume days and locked daily candles.
 - A network-constrained daily WorkManager scan that refreshes the KAP company Excel list weekly, stores the ticker universe locally, and scans it in sequential 25-symbol batches to reduce single-worker timeouts.
 - Multi-source RSS collection (BloombergHT, Uzmanpara, Dünya, Habertürk, NTV and TRT Haber), three-day freshness filter and ticker/company-name matching.
+- KAP disclosure-list headline collection for recent disclosures, matched to the locally cached company universe. Full KAP disclosure body/PDF extraction and the Python reader's retry/backfill/coverage system are not yet ported.
 - Optional manual gpt-5-mini headline analysis. The user supplies their own API key; it is encrypted with Android Keystore. Analysis results and estimated token cost are stored locally, with a default $10/month guard.
 - If KAP's company list cannot be reached and no cached universe exists, the scanner falls back to THYAO, ASELS, TUPRS, GARAN and AKBNK. XU100 is fetched as the benchmark.
 - JUnit tests for RSI behavior, minimum history, core indicators, expanded snapshot fields and locked candles.
