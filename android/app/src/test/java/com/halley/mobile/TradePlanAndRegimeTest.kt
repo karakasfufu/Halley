@@ -90,6 +90,13 @@ class TradePlanAndRegimeTest {
     }
 
     @Test
+    fun afterCloseAndHolidayNewsMovesToNextTradingSession() {
+        val afterClose = LocalDate.parse("2026-05-18").atTime(19, 0)
+            .atZone(java.time.ZoneId.of("Europe/Istanbul")).toInstant().toEpochMilli()
+        assertEquals(LocalDate.parse("2026-05-20"), BistTradingCalendar.effectiveTradingDay(afterClose))
+    }
+
+    @Test
     fun marketRegimeRequiresAtLeast210BenchmarkSessions() {
         assertEquals(null, MarketRegime.analyze(bars(200), emptyList()))
     }
