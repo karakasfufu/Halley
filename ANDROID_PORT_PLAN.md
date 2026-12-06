@@ -1,87 +1,98 @@
 # Halley Android Native Port Plan
 
-Status: **working debug beta builds successfully; device validation and strategy hardening remain.**
-Target branch: `android-native-port`
-Repository: `karakasfufu/Halley`
+Status: **debug beta — unit tests and debug APK build verified in CI; not yet exercised on a physical device.**
+Target branch: `android-native-port` · Repository: `karakasfufu/Halley` · App version `0.2.0-beta` (versionCode 2)
 
-> The Android port is a native Kotlin/Jetpack Compose application. The current Python `regime.py` classifier is deterministic trend/volatility/breadth logic, not an HMM; the Android implementation follows that deterministic design.
+> The Android port is a native Kotlin/Jetpack Compose application. The Python `regime.py` classifier is deterministic
+> trend/volatility/breadth logic, not an HMM; the Android implementation follows that deterministic design.
 
-## Verified implementation
+## Verification status (what is proven, and how)
 
-The following are implemented in the Android branch:
+| Area | Evidence | Physical device |
+|---|---|---|
+| Unit tests (`gradle -p android testDebugUnitTest`) | GitHub Actions `Android CI` — see "CI record" below | n/a |
+| Debug APK (`gradle -p android assembleDebug`) | Built and uploaded as artifact `halley-android-debug-apk` | **not installed yet** |
+| Room migrations 1→12 and 10→12 with data | Robolectric `DatabaseMigrationTest` (Room schema validation runs after migration) | not yet |
+| Append-only ledger | SQLite triggers; tests prove UPDATE/DELETE are rejected | not yet |
+| Indicator parity with Python | `PythonParityTest`: 3 fixtures generated from `bist_haber/technical.py` (40+ fields each, 1e-6 tolerance) | n/a |
+| Scan engine | Robolectric `ScanEngineTest`: coverage, partial runs, stale data, old news, signal evidence, rate-limit pause/resume, cache reuse, universe fallback | not yet |
+| UI flows | Compiled; state handling reviewed in code. **No instrumented/UI test and no device run yet.** | not yet |
+| WorkManager background behaviour, notifications, Keystore | Code reviewed; depends on device/OS | **not verified** |
 
-- Kotlin + Jetpack Compose dashboard and Room/SQLite persistence with migrations through schema version 10.
-- Yahoo Finance daily OHLCV adapter for BIST `.IS` symbols, local price cache, technical snapshots and XU100 benchmark retrieval.
-- Technical indicators: SMA/EMA, Wilder RSI, MACD, ATR, ADX, Bollinger/squeeze, volume ratio, OBV trend, turnover estimate, support/resistance, 52-week range, swing low and relative strength.
-- Data-quality checks for stale weekday data, large gaps, unusual daily moves, missing OHLC, zero volume and locked daily candles.
-- BIST calendar rules for configured holidays, half-days and effective trading dates. Future calendar coverage still needs maintenance and parity validation.
-- KAP company-universe Excel import and cached ticker list; sequential 25-symbol scan batches.
-- KAP disclosure-list headlines and six RSS sources with freshness filtering and ticker/company matching.
-- Optional manual `gpt-5-mini` news analysis using a user-provided API key encrypted with Android Keystore. Token/cost estimates and a default monthly spend guard are stored locally.
-- Deterministic market-regime classification, risk/data gates, and breakout/pullback/support trade-plan scenarios.
-- Manual real-trade journal, local scan-complete notifications and WorkManager daily/initial/manual scan scheduling.
-- SMA 20/50 baseline historical backtest with next-session-open entries, ATR stops, 2R targets, costs, position sizing, drawdown, win rate, profit factor and expectancy.
-- Virtual-trade lifecycle evaluation: limit and breakout entries, expiry, partial TP1, breakeven stop, TP2, time exit, gap-aware stops, conservative same-candle handling and estimated transaction costs.
-- Separate append-only virtual-trade lifecycle event table and full-history virtual-trade dashboard summary.
-- Unit tests for indicators, trade-plan/regime behavior, baseline backtest and virtual-trade lifecycle.
-- GitHub Actions successfully ran unit tests and assembled/uploaded a **debug APK** from commit `120865fe7956e9fd30d0040e7c3b70bf2312c0cc` (workflow run 47614045448). This confirms CI compilation and tests, not installation or runtime behavior on a physical phone.
+## Implemented
+
+### Data and scanning
+- Yahoo Finance daily OHLCV adapter (`.IS`), typed errors (`RateLimitedException`, `SymbolUnavailableException`), bounded retries with backoff.
+- `MarketDataGuard`: drops today's candle until the session settles (18:20, half days 13:00 Istanbul), rejects inconsistent OHLC/volume, de-duplicates dates, detects re-adjusted history (split/bonus) and replaces the cache instead of mixing prices, and decides whether data is fresh enough for a **new** signal (must be the latest settled session).
+- `ScanEngine` (WorkManager-independent, unit tested) + `DailyScanWorker`:
+  - one active run at a time (45-minute heartbeat; abandoned runs are closed honestly);
+  - 25-symbol batches chained with `APPEND_OR_REPLACE`; progress, coverage, cache hits, failures, stale/critical counts and signals persisted per batch in `scan_runs`;
+  - completed only if ≥90% of the universe was analysed, otherwise **PARTIAL** with an explicit message;
+  - Yahoo 429 pauses the run and resumes from the same ticker after 10 minutes;
+  - cache-aware downloads: settled cached candles are reused, long histories only need a 1-month refresh;
+  - KAP universe refresh is atomic (transaction) and never empties a working list;
+  - cache pruning (prices > ~800 days, snapshots > 400 days, scan history > 60 days).
+- Technical indicators: SMA/EMA, Wilder RSI, MACD, ATR, ADX/DI, Bollinger + squeeze, volume ratio, OBV trend, turnover, support/resistance, prior supports, 52-week range, swing low, relative strength — verified against Python fixtures.
+- Data-quality checks (Python parity incl. the 252-change daily-limit window) plus an Android-only check: inconsistent OHLC in the last 60 bars is critical.
+- Market regime (trend, volatility percentile, breadth). Fixed: breadth previously received a single bar per stock and was always empty.
+- BIST calendar with 2026 holidays/half days and fixed 2027 national holidays (same data as Python `market_calendar.py`).
+
+### News and AI
+- KAP disclosure list + 6 RSS feeds; items older than 3 days are dropped.
+- `TickerMatcher`: upper-case code tokens only, ambiguous upper-case words require `#CODE`/`(CODE)`, simplified Turkish-folded company names.
+- A signal can only be supported by news **published** within the last 3 days (previously the analysis time was used, so an old headline analysed today could trigger a signal).
+- OpenAI analysis is user-triggered only, key stored with Android Keystore (AES-GCM), configurable monthly budget checked before each request, real request cost recorded even if nothing usable is returned, error messages redacted.
+
+### Trade plans, virtual portfolio, performance
+- Trade plan engine (breakout / pullback / support scenarios, R/R, risk points, liquidity and data gates).
+- Virtual trades: limit and confirmed-breakout entries, expiry, TP1 half exit, breakeven stop, TP2, time exit, gap-aware stops, **conservative same-candle handling (stop first)**, 0.30% round-trip cost.
+- Immutable evidence: `prediction_snapshots` (technical, regime, news incl. title/URL/publish time, plan, strategy version) and `paper_trade_events` are append-only, enforced by SQLite triggers.
+- Performance: win rate, profit factor ("kayıp yok" when no losses), expectancy (R and %), average win/loss, compounded max drawdown, open/pending/cancelled counts, segmentation by scenario, **market regime at signal time** and **strategy version**; small-sample warnings (<20, <50) and "past performance is not a guarantee" notices.
+
+### UI (Jetpack Compose, dark)
+- Bottom navigation: Panel, Tarama, Hisseler (search, filters, detail), Haberler, Portföy (İşlem planları, Sanal işlemler, Performans, İşlem günlüğü); Ayarlar from the top bar.
+- Loading, empty, error and offline states; scan progress with cancel; technical details hidden behind "Tüm göstergeler".
+- `HalleyViewModel` with Room Flows; heavy calculations on `Dispatchers.Default/IO`; no network call at app launch.
+- Diagnostics log (`app_events`, last 500 entries, redacted).
+
+### Security
+- Permissions: INTERNET, ACCESS_NETWORK_STATE, POST_NOTIFICATIONS only (unused foreground-service permissions removed).
+- `allowBackup=false`, cleartext traffic disabled, API key never logged.
+- No broker integration, no real-money execution, no automatic orders.
+
+## Known issues and not yet verified on a device
+
+- **No physical-device run yet.** First launch, migrations from an installed older build, notifications, Keystore behaviour, edge-to-edge layout on Samsung S24 Ultra and small screens must be checked manually.
+- WorkManager timing after app close, reboot, battery saver and force-stop is OS-controlled and unverified. Force-stop cancels scheduled work until the app is opened again.
+- Yahoo's chart endpoint is unofficial; throttling, schema changes or regional blocking can stop scans. KAP endpoints may change without notice.
+- Religious-holiday closures for 2027 are not encoded (neither in Python); a warning is shown for dates after 2026.
+- RSS/KAP parsing and Yahoo responses are tested with recorded samples only, not against the live services in CI.
+- Trade plans and virtual signals require AI news analysis (user's OpenAI key); without it no plan/signal is created by design.
+- The SMA 20/50 backtest in the stock detail is a generic baseline, not the Python KAP event pilot.
+- Strategy-level parity (trade plan, regime gates, Python event backtest) is not fixture-tested yet; only indicators and data checks are.
 
 ## Remaining work, in priority order
+1. Install the CI debug APK on a physical device and run the smoke checklist below.
+2. Instrumented Compose UI tests (navigation, dialogs, empty states) on an emulator in CI.
+3. Python fixtures for trade-plan and regime outputs; port the event backtest without look-ahead.
+4. KAP disclosure detail/body extraction, duplicate handling, second-opinion AI checks.
+5. Encrypted export/restore, signed release build, privacy text.
 
-### P0: Device and scan reliability
-- Install and exercise the debug APK on a physical Samsung/Android device.
-- Verify first launch, Room migrations, permissions, API-key storage, offline behavior and network recovery.
-- Test full-universe coverage, KAP refresh fallback, Yahoo throttling, missing symbols and partial batches.
-- Persist and expose scan progress, last successful date, source failures and exact coverage; do not present a partial scan as a complete scan.
-- Verify WorkManager behavior after app closure, reboot, battery saver and force-stop. Android may defer background work.
-
-### P1: Prediction auditability and performance
-- Upgrade the lifecycle event log into a true immutable prediction ledger: persist the source price/technical snapshot, regime, news-analysis reference, scenario, risk levels, data freshness and strategy version at signal creation.
-- Add portfolio-level and segmented reporting: expectancy, profit factor, drawdown, exposure, win/loss distribution, ticker/scenario/regime breakdown and sample counts.
-- Keep original prediction inputs immutable; later price updates must never rewrite the historical signal snapshot.
-
-### P1: Python strategy parity
-- Build approved Python reference fixtures for indicator, regime, trade-plan and risk outputs.
-- Compare Kotlin results to fixtures with documented tolerances.
-- Port and validate the Python event backtest/pilot without look-ahead or survivorship leakage. The current SMA 20/50 Android backtest is only a baseline, not full strategy parity.
-- Add opportunity ranking/ready screen only after ranking rules and parity are testable.
-
-### P2: News and event-risk completeness
-- Add KAP disclosure detail/body/PDF extraction and robust retry/backfill/coverage tracking.
-- Port the Python two-stage news filter/deep analysis, duplicate handling, alias matching and second-opinion checks.
-- Add corporate-action and macro-calendar risk enrichment with source timestamps and explicit missing-data states.
-
-### P2: Operational hardening and release
-- Add encrypted export/restore and user-controlled data backup.
-- Improve scan status/history and actionable source-health messages.
-- Prepare signed release APK/AAB, app icon, privacy disclosures and Play Store materials.
-- Run regression tests on supported Android versions and physical devices.
+## Device smoke checklist
+1. Install `app-debug.apk`, open: Panel loads without network calls, no crash, dark theme.
+2. Start a full scan; watch Tarama progress; close the app and reopen — progress continues.
+3. Airplane mode: app shows offline banner, cached data stays visible, scan button explains why it cannot start.
+4. Add an OpenAI key in Ayarlar, run analysis from Haberler, check the monthly spend figure.
+5. Rotate the screen and use split screen; check S24 Ultra and a small (≤360dp) screen for overflow.
+6. Check notification after scan completion (Android 13+: grant permission).
 
 ## Architecture and boundaries
+- UI: Kotlin + Jetpack Compose; persistence: Room/SQLite; scheduling: WorkManager; network: OkHttp.
+- Market/news retrieval requires internet; AI analysis sends selected news text to OpenAI with the user's own key.
+- No backend, no broker integration, no automatic order execution.
 
-- UI: Kotlin + Jetpack Compose.
-- Local persistence: Room/SQLite.
-- Scheduling: WorkManager for resilient daily work; continuous foreground watch mode is not implemented and must remain explicitly user-controlled if added.
-- Market/news retrieval requires internet. Yahoo Finance chart access is unofficial, may be delayed, rate-limited or changed; never treat it as exchange-authoritative real-time data.
-- Optional AI analysis sends selected news text to OpenAI and requires the user's own API key. It is not on-device AI and may incur API charges.
-- No user-operated VPS/backend is required or planned.
-- No broker integration or automatic order execution.
-
-## Acceptance criteria for a dependable beta
-
-- A physical-device install and smoke test passes.
-- Scan completion reports scanned/expected tickers, date coverage, source errors and last successful run.
-- Stale, incomplete or invalid market data cannot produce a fresh signal.
-- Kotlin outputs match approved Python reference fixtures.
-- Prediction records retain immutable, reproducible source snapshots and strategy versions.
-- Virtual-trade and backtest reports disclose costs, assumptions, sample sizes and limitations.
-- Daily scheduling, restart recovery, offline behavior and API-key protection are tested.
-- CI unit tests and debug APK build pass on the latest branch head.
+## CI record
+- _To be filled with the verified run id and commit._
 
 ## Non-goals
-
-- Automatic trading or broker orders.
-- A cloud-hosted backend or database.
-- Guaranteed uninterrupted 24/7 execution.
-- Treating Yahoo Finance as real-time exchange data.
-- Changing strategy thresholds without reproducible validation.
+- Automatic trading or broker orders; a cloud backend; guaranteed 24/7 execution; treating Yahoo data as real-time exchange data; changing strategy thresholds without reproducible validation.
