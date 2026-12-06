@@ -53,6 +53,13 @@ data class TechnicalSnapshotEntity(
     @ColumnInfo(defaultValue = "''") val notes: String
 )
 
+@Entity(tableName = "tracked_tickers")
+data class TrackedTickerEntity(
+    @androidx.room.PrimaryKey val ticker: String,
+    val companyName: String,
+    val updatedAtMillis: Long
+)
+
 @Entity(tableName = "market_regime")
 data class MarketRegimeEntity(
     @androidx.room.PrimaryKey val id: Int = 1,
@@ -69,6 +76,18 @@ data class MarketRegimeEntity(
     val summary: String,
     val calculatedAtMillis: Long
 )
+
+@Dao
+interface TrackedTickerDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(rows: List<TrackedTickerEntity>)
+
+    @Query("SELECT * FROM tracked_tickers ORDER BY ticker ASC")
+    suspend fun allTickers(): List<TrackedTickerEntity>
+
+    @Query("DELETE FROM tracked_tickers")
+    suspend fun deleteAll()
+}
 
 @Dao
 interface MarketRegimeDao {
@@ -104,14 +123,15 @@ interface TechnicalSnapshotDao {
 }
 
 @Database(
-    entities = [DailyPriceEntity::class, TechnicalSnapshotEntity::class, MarketRegimeEntity::class],
-    version = 4,
+    entities = [DailyPriceEntity::class, TechnicalSnapshotEntity::class, MarketRegimeEntity::class, TrackedTickerEntity::class],
+    version = 5,
     exportSchema = false
 )
 abstract class HalleyDatabase : RoomDatabase() {
     abstract fun dailyPriceDao(): DailyPriceDao
     abstract fun technicalSnapshotDao(): TechnicalSnapshotDao
     abstract fun marketRegimeDao(): MarketRegimeDao
+    abstract fun trackedTickerDao(): TrackedTickerDao
 
     companion object {
         @Volatile private var INSTANCE: HalleyDatabase? = null
@@ -173,13 +193,23 @@ abstract class HalleyDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("""CREATE TABLE IF NOT EXISTS tracked_tickers (
+                    ticker TEXT NOT NULL PRIMARY KEY,
+                    companyName TEXT NOT NULL,
+                    updatedAtMillis INTEGER NOT NULL
+                )""")
+            }
+        }
+
         fun get(context: Context): HalleyDatabase =
             INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
                     context.applicationContext,
                     HalleyDatabase::class.java,
                     "halley_mobile.db"
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4).build().also { INSTANCE = it }
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5).build().also { INSTANCE = it }
             }
     }
 }
