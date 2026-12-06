@@ -88,10 +88,11 @@ private fun DashboardScreen() {
     var hasApiKey by remember { mutableStateOf(false) }
     var isAnalyzingNews by remember { mutableStateOf(false) }
     var aiStatus by remember { mutableStateOf("Haber analizi henüz çalıştırılmadı") }
+    var refreshKey by remember { mutableStateOf(0) }
 
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = rememberCoroutineScope()
-    LaunchedEffect(Unit) {
+    LaunchedEffect(refreshKey) {
         hasApiKey = ApiKeyStore(context).hasKey()
         try {
             val db = HalleyDatabase.get(context)
@@ -226,6 +227,10 @@ private fun DashboardScreen() {
                             }
                         }
                     ) { Text(if (isAnalyzingNews) "Analiz ediliyor..." else "Haberleri analiz et") }
+                    Button(
+                        modifier = Modifier.fillMaxWidth(),
+                        onClick = { refreshKey++ }
+                    ) { Text("Ekranı yenile") }
                 }
                 Text(aiStatus, color = Color(0xFF9AA8BC), fontSize = 11.sp)
             }
