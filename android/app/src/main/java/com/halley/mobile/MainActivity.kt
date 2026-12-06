@@ -17,8 +17,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -27,15 +31,20 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.time.LocalDate
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -72,9 +81,16 @@ private fun DashboardScreen() {
     var regimeSummary by remember { mutableStateOf("Piyasa rejimi henüz hesaplanmadı") }
     var scannedSnapshots by remember { mutableStateOf<List<TechnicalSnapshotEntity>>(emptyList()) }
     var newsItems by remember { mutableStateOf<List<NewsItemEntity>>(emptyList()) }
+    var showKeyDialog by remember { mutableStateOf(false) }
+    var apiKeyInput by remember { mutableStateOf("") }
+    var hasApiKey by remember { mutableStateOf(false) }
+    var isAnalyzingNews by remember { mutableStateOf(false) }
+    var aiStatus by remember { mutableStateOf("Haber analizi henüz çalıştırılmadı") }
 
     val context = androidx.compose.ui.platform.LocalContext.current
+    val scope = rememberCoroutineScope()
     LaunchedEffect(Unit) {
+        hasApiKey = ApiKeyStore(context).hasKey()
         try {
             val db = HalleyDatabase.get(context)
             db.marketRegimeDao().latest()?.let { regimeSummary = it.summary }
@@ -128,6 +144,73 @@ private fun DashboardScreen() {
                 Text("HALLEY", color = Color(0xFF7DD3A7), fontSize = 13.sp, fontWeight = FontWeight.Bold)
                 Text("Swing Trader", color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Bold)
                 Text("BIST analiz terminali · Android Edition", color = Color(0xFF9AA8BC), fontSize = 13.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = {
+                        apiKeyInput = ""
+                        showKeyDialog = true
+                    }) { Text(if (hasApiKey) "API anahtarı ayarlandı" else "OpenAI API anahtarı") }
+                    Button(
+                        enabled = !isAnalyzingNews,
+                        onClick = {
+                            val key = ApiKeyStore(context).read()
+                            if (key.isNullOrBlank()) {
+                                showKeyDialog = true
+                            } else {
+                                isAnalyzingNews = true
+                                aiStatus = "Son haberler analiz ediliyor..."
+                                scope.launch {
+                                    val result = withContext(Dispatchers.IO) {
+                                        val db = HalleyDatabase.get(context)
+                                        val existing = db.newsAnalysisDao().existingIds().toSet()
+                                        val rows = db.newsDao().latest(30)
+                                        val analyzer = OpenAiNewsAnalyzer()
+                                        val saved = mutableListOf<NewsAnalysisEntity>()
+                                        var spend = 0.0
+                                        var processed = 0
+                                        for (row in rows) {
+                                            if (processed >= 5) break
+                                            val tickers = row.matchedTickersCsv.split(",").map { it.trim() }.filter { it.isNotBlank() }
+                                            if (tickers.isEmpty() || tickers.all { "${row.id}_$it" in existing }) continue
+                                            val news = MarketNewsItem(
+                                                row.id, row.title, row.url, row.source, row.publishedAtMillis,
+                                                row.summary, tickers
+                                            )
+                                            val outputs = analyzer.analyze(news, key)
+                                            val fresh = outputs.filter { "${it.newsId}_${it.ticker}" !in existing }
+                                            if (fresh.isNotEmpty()) {
+                                                val timestamp = System.currentTimeMillis()
+                                                val entities = fresh.map { it.toEntity(timestamp) }
+                                                db.newsAnalysisDao().upsertAll(entities)
+                                                saved += entities
+                                                spend += fresh.sumOf { it.estimatedUsd }
+                                            }
+                                            processed++
+                                        }
+                                        val latestAnalyses = db.newsAnalysisDao().latest(100)
+                                        Triple(saved, latestAnalyses.firstOrNull { it.ticker == "THYAO" }, spend)
+                                    }
+                                    newsItems = HalleyDatabase.get(context).newsDao().latest(40)
+                                    val thyaoNews = result.second
+                                    if (thyaoNews != null && analysis != null) {
+                                        tradePlan = TradePlanEngine.create(
+                                            analysis,
+                                            TradeNewsContext(
+                                                score = thyaoNews.score,
+                                                direction = thyaoNews.direction,
+                                                confidence = thyaoNews.confidence,
+                                                persistence = thyaoNews.persistence,
+                                                reason = thyaoNews.reason
+                                            )
+                                        )
+                                    }
+                                    aiStatus = "${result.first.size} haber-hisse sonucu kaydedildi · tahmini maliyet ${String.format(Locale.US, "%.4f", result.third)} $"
+                                    isAnalyzingNews = false
+                                }
+                            }
+                        }
+                    ) { Text(if (isAnalyzingNews) "Analiz ediliyor..." else "Haberleri analiz et") }
+                }
+                Text(aiStatus, color = Color(0xFF9AA8BC), fontSize = 11.sp)
             }
             item {
                 Card(
@@ -317,6 +400,41 @@ private fun DashboardScreen() {
                 )
             }
         }
+    }
+    if (showKeyDialog) {
+        AlertDialog(
+            onDismissRequest = { showKeyDialog = false },
+            title = { Text("OpenAI API anahtarı") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Anahtar cihazda Android Keystore ile şifrelenerek saklanır. Haber analizi OpenAI API kullanır ve hesabında ücret oluşturabilir.")
+                    OutlinedTextField(
+                        value = apiKeyInput,
+                        onValueChange = { apiKeyInput = it },
+                        label = { Text("sk-...") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation()
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    ApiKeyStore(context).save(apiKeyInput.trim())
+                    hasApiKey = ApiKeyStore(context).hasKey()
+                    showKeyDialog = false
+                    aiStatus = if (hasApiKey) "API anahtarı güvenli şekilde kaydedildi." else "API anahtarı kaldırıldı."
+                }) { Text("Kaydet") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    ApiKeyStore(context).save("")
+                    hasApiKey = false
+                    apiKeyInput = ""
+                    showKeyDialog = false
+                    aiStatus = "API anahtarı kaldırıldı."
+                }) { Text("Anahtarı sil") }
+            }
+        )
     }
 }
 
