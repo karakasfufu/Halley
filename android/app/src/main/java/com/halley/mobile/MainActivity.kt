@@ -357,8 +357,12 @@ private fun DashboardScreen() {
                             Text("Teknik analiz bekleniyor.", color = Color.White, fontSize = 13.sp)
                         } else if (!plan.available) {
                             Text(plan.reason ?: "İşlem senaryosu oluşturulmadı.", color = Color.White, fontSize = 13.sp)
-                            Text("Haber analiz modülü henüz bağlanmadı. Haber teyidi olmadan alım senaryosu üretilmez.",
-                                color = Color(0xFFFFC078), fontSize = 11.sp)
+                            Text(
+                                if (plan.reason?.contains("Olumlu haber") == true)
+                                    "Haber teyidi olmadan alım senaryosu üretilmez. OpenAI haber analizini çalıştırabilirsin."
+                                else "Veri kalitesi, likidite veya risk kontrolleri nedeniyle işlem planı engellendi.",
+                                color = Color(0xFFFFC078), fontSize = 11.sp
+                            )
                         } else {
                             IndicatorRow("Referans giriş", plan.referenceEntry)
                             IndicatorRow("Stop Loss", plan.stopLoss)
