@@ -92,7 +92,8 @@ Target branch: `android-native-port` · Repository: `karakasfufu/Halley` · App 
 - No backend, no broker integration, no automatic order execution.
 
 ## CI record
-- _To be filled with the verified run id and commit._
+- 2026-12-06 · commit `b036dd8` · GitHub Actions run `47639602692` (https://github.com/karakasfufu/Halley/actions/runs/47639602692): `testDebugUnitTest` and `assembleDebug` **passed**; artifacts `halley-android-debug-apk` (~17 MB zip) and `halley-android-test-reports` uploaded.
+- Earlier failures, for the record: run `47638538568` (Maven Central 429 while downloading Robolectric; CI now retries transient downloads) and run `47638959294` (6 `ScanEngineTest` cases ran against the fallback tickers because the 50-code universe guard rejected the test universes; guard threshold made configurable, production default unchanged).
 
 ## Non-goals
 - Automatic trading or broker orders; a cloud backend; guaranteed 24/7 execution; treating Yahoo data as real-time exchange data; changing strategy thresholds without reproducible validation.
