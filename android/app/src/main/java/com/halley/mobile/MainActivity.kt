@@ -70,11 +70,14 @@ private fun DashboardScreen() {
     var analysis by remember { mutableStateOf<TechnicalSnapshot?>(null) }
     var tradePlan by remember { mutableStateOf<TradePlanResult?>(null) }
     var regimeSummary by remember { mutableStateOf("Piyasa rejimi henüz hesaplanmadı") }
+    var scannedSnapshots by remember { mutableStateOf<List<TechnicalSnapshotEntity>>(emptyList()) }
 
     val context = androidx.compose.ui.platform.LocalContext.current
     LaunchedEffect(Unit) {
         try {
-            HalleyDatabase.get(context).marketRegimeDao().latest()?.let { regimeSummary = it.summary }
+            val db = HalleyDatabase.get(context)
+            db.marketRegimeDao().latest()?.let { regimeSummary = it.summary }
+            scannedSnapshots = db.technicalSnapshotDao().allLatest()
         } catch (_: Exception) { }
         try {
             val bars = YahooFinanceClient().dailyBars("THYAO")
@@ -245,16 +248,40 @@ private fun DashboardScreen() {
             item {
                 Text("İZLEME LİSTESİ", color = Color(0xFF9AA8BC), fontSize = 12.sp, fontWeight = FontWeight.Bold)
             }
-            items(listOf("THYAO", "ASELS", "TUPRS", "GARAN", "AKBNK")) { ticker ->
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = Color(0xFF141E2E)),
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(ticker, color = Color.White, fontWeight = FontWeight.Bold)
-                        Text(if (ticker == "THYAO" && analysis != null) "Analiz edildi" else "Tarama kuyruğunda",
-                            color = Color(0xFF9AA8BC), fontSize = 12.sp)
+            if (scannedSnapshots.isEmpty()) {
+                items(listOf("THYAO", "ASELS", "TUPRS", "GARAN", "AKBNK")) { ticker ->
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = Color(0xFF141E2E)),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text(ticker, color = Color.White, fontWeight = FontWeight.Bold)
+                            Text("İlk tarama bekleniyor", color = Color(0xFF9AA8BC), fontSize = 12.sp)
+                        }
+                    }
+                }
+            } else {
+                items(scannedSnapshots, key = { "${it.ticker}_${it.asOf}" }) { item ->
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = Color(0xFF141E2E)),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text(item.ticker, color = Color.White, fontWeight = FontWeight.Bold)
+                                Text(item.trend, color = Color(0xFF7DD3A7), fontSize = 12.sp)
+                            }
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("${String.format(Locale.US, "%.2f", item.lastPrice)} TL · ${item.asOf}",
+                                    color = Color(0xFF9AA8BC), fontSize = 11.sp)
+                                Text("RSI ${item.rsi14?.let { String.format(Locale.US, "%.0f", it) } ?: "-"}",
+                                    color = Color(0xFF9AA8BC), fontSize = 11.sp)
+                            }
+                            if (item.criticalDataIssue) Text("Kritik veri uyarısı: plan engelli",
+                                color = Color(0xFFFF8A80), fontSize = 10.sp)
+                        }
                     }
                 }
             }
