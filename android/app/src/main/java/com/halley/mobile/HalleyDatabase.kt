@@ -153,6 +153,36 @@ data class PaperTradeEntity(
     val updatedAtMillis: Long
 )
 
+@Entity(tableName = "paper_trade_events")
+data class PaperTradeEventEntity(
+    @androidx.room.PrimaryKey val id: String,
+    val tradeId: String,
+    val ticker: String,
+    val eventDate: String,
+    val eventType: String,
+    val status: String,
+    val entryPrice: Double?,
+    val netReturnPercent: Double?,
+    val outcome: String?,
+    val detail: String,
+    val createdAtMillis: Long
+)
+
+@Dao
+interface PaperTradeEventDao {
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun append(event: PaperTradeEventEntity)
+
+    @Query("SELECT * FROM paper_trade_events ORDER BY createdAtMillis DESC LIMIT :limit")
+    suspend fun latest(limit: Int = 500): List<PaperTradeEventEntity>
+
+    @Query("SELECT * FROM paper_trade_events WHERE tradeId = :tradeId ORDER BY createdAtMillis ASC")
+    suspend fun forTrade(tradeId: String): List<PaperTradeEventEntity>
+
+    @Query("SELECT COUNT(*) FROM paper_trade_events")
+    suspend fun count(): Int
+}
+
 @Dao
 interface PaperTradeDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -261,8 +291,8 @@ interface TechnicalSnapshotDao {
 }
 
 @Database(
-    entities = [DailyPriceEntity::class, TechnicalSnapshotEntity::class, MarketRegimeEntity::class, TrackedTickerEntity::class, NewsItemEntity::class, NewsAnalysisEntity::class, TradeJournalEntity::class, PaperTradeEntity::class],
-    version = 9,
+    entities = [DailyPriceEntity::class, TechnicalSnapshotEntity::class, MarketRegimeEntity::class, TrackedTickerEntity::class, NewsItemEntity::class, NewsAnalysisEntity::class, TradeJournalEntity::class, PaperTradeEntity::class, PaperTradeEventEntity::class],
+    version = 10,
     exportSchema = false
 )
 abstract class HalleyDatabase : RoomDatabase() {
@@ -274,6 +304,7 @@ abstract class HalleyDatabase : RoomDatabase() {
     abstract fun newsAnalysisDao(): NewsAnalysisDao
     abstract fun tradeJournalDao(): TradeJournalDao
     abstract fun paperTradeDao(): PaperTradeDao
+    abstract fun paperTradeEventDao(): PaperTradeEventDao
 
     companion object {
         @Volatile private var INSTANCE: HalleyDatabase? = null
@@ -433,13 +464,33 @@ abstract class HalleyDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_9_10 = object : Migration(9, 10) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("""CREATE TABLE IF NOT EXISTS paper_trade_events (
+                    id TEXT NOT NULL PRIMARY KEY,
+                    tradeId TEXT NOT NULL,
+                    ticker TEXT NOT NULL,
+                    eventDate TEXT NOT NULL,
+                    eventType TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    entryPrice REAL,
+                    netReturnPercent REAL,
+                    outcome TEXT,
+                    detail TEXT NOT NULL,
+                    createdAtMillis INTEGER NOT NULL
+                )""")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_paper_trade_events_tradeId ON paper_trade_events(tradeId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_paper_trade_events_createdAtMillis ON paper_trade_events(createdAtMillis)")
+            }
+        }
+
         fun get(context: Context): HalleyDatabase =
             INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
                     context.applicationContext,
                     HalleyDatabase::class.java,
                     "halley_mobile.db"
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9).build().also { INSTANCE = it }
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10).build().also { INSTANCE = it }
             }
     }
 }
