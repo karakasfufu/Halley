@@ -143,6 +143,21 @@ class DailyScanWorker(
 object ScanScheduler {
     private const val UNIQUE_WORK = "halley_daily_market_scan"
     private const val INITIAL_WORK = "halley_initial_market_scan"
+    private const val MANUAL_WORK = "halley_manual_market_scan"
+
+    fun runNow(context: Context) {
+        val constraints = Constraints.Builder()
+            .setRequiredNetworkType(NetworkType.CONNECTED)
+            .build()
+        val request = OneTimeWorkRequestBuilder<DailyScanWorker>()
+            .setConstraints(constraints)
+            .build()
+        WorkManager.getInstance(context).enqueueUniqueWork(
+            MANUAL_WORK,
+            ExistingWorkPolicy.KEEP,
+            request
+        )
+    }
 
     fun schedule(context: Context) {
         val constraints = Constraints.Builder()
