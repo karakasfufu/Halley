@@ -1,6 +1,5 @@
 package com.halley.mobile
 
-import kotlin.math.abs
 import kotlin.math.max
 
 data class PaperTradePerformance(
@@ -67,7 +66,7 @@ object PaperTradePerformanceReport {
                     averageNetPercent = values.takeIf { it.isNotEmpty() }?.average(),
                     expectancyR = r.takeIf { it.isNotEmpty() }?.average()
                 )
-            }.sortedByDescending { it.closedCount }
+            }.sortedWith(compareByDescending<ScenarioPerformance> { it.closedCount }.thenBy { it.scenario })
 
         val sampleLabel = when {
             closed.isEmpty() -> "Henüz kapanan işlem yok"
