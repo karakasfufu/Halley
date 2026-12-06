@@ -11,7 +11,7 @@ Target branch: `android-native-port` · Repository: `karakasfufu/Halley` · App 
 | Area | Evidence | Physical device |
 |---|---|---|
 | Unit tests (`gradle -p android testDebugUnitTest`) | GitHub Actions `Android CI` — see "CI record" below | n/a |
-| Debug APK (`gradle -p android assembleDebug`) | Built and uploaded as artifact `halley-android-debug-apk` | **not installed yet** |
+| Debug APK (`gradle -p android assembleDebug`) | Built and uploaded as artifact `halley-android-debug-apk` | installed on the user's phone; scan + notification seen (see Known issues) |
 | Room migrations 1→13 and 10→13 with data | Robolectric `DatabaseMigrationTest` (Room schema validation runs after migration) | not yet |
 | Append-only ledger | SQLite triggers; tests prove UPDATE/DELETE are rejected | not yet |
 | Indicator parity with Python | `PythonParityTest`: 3 fixtures generated from `bist_haber/technical.py` (40+ fields each, 1e-6 tolerance) | n/a |
@@ -75,7 +75,8 @@ Target branch: `android-native-port` · Repository: `karakasfufu/Halley` · App 
 - Religious-holiday closures for 2027 are not encoded (neither in Python); a warning is shown for dates after 2026.
 - RSS/KAP parsing and Yahoo responses are tested with recorded samples only, not against the live services in CI.
 - News-backed plans and signals require AI news analysis (user's OpenAI key). Technical-only ready picks work without it; their thresholds come from Python and are not yet validated on Android data.
-- First device run (2026-12-06, user's phone): app installed and opened, full scan ran (630/761 analysed, 131 KAP codes without data), completion notification arrived, Panel showed no recommendations. That feedback led to the ready-pick port and the no-price handling above; that version has not run on a device yet.
+- First device run (2026-12-06, user's phone): app installed and opened, full scan ran (630/761 analysed, 131 KAP codes without data), completion notification arrived, Panel showed no recommendations. That feedback led to the ready-pick port and the no-price handling above.
+- Second device run (2026-12-06, 0.3.0-beta installed over 0.2.0): scan finished as **completed**, 630/631 tradable analysed, 130 KAP codes classified as no-price, 1 download failure, 4 critical data warnings, 0 news / 1 technical ready pick, regime "düşüş". Confirmed from the user's notification only; the Panel card layout and the virtual-trade record have not been seen yet.
 - The SMA 20/50 backtest in the stock detail is a generic baseline, not the Python KAP event pilot.
 - Strategy-level parity (trade plan, regime gates, Python event backtest) is not fixture-tested yet; only indicators and data checks are.
 
