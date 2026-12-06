@@ -295,8 +295,8 @@ interface TechnicalSnapshotDao {
 }
 
 @Database(
-    entities = [DailyPriceEntity::class, TechnicalSnapshotEntity::class, MarketRegimeEntity::class, TrackedTickerEntity::class, NewsItemEntity::class, NewsAnalysisEntity::class, TradeJournalEntity::class, PaperTradeEntity::class, PaperTradeEventEntity::class],
-    version = 10,
+    entities = [DailyPriceEntity::class, TechnicalSnapshotEntity::class, MarketRegimeEntity::class, TrackedTickerEntity::class, NewsItemEntity::class, NewsAnalysisEntity::class, TradeJournalEntity::class, PaperTradeEntity::class, PaperTradeEventEntity::class, PredictionSnapshotEntity::class],
+    version = 11,
     exportSchema = false
 )
 abstract class HalleyDatabase : RoomDatabase() {
@@ -308,7 +308,7 @@ abstract class HalleyDatabase : RoomDatabase() {
     abstract fun newsAnalysisDao(): NewsAnalysisDao
     abstract fun tradeJournalDao(): TradeJournalDao
     abstract fun paperTradeDao(): PaperTradeDao
-    abstract fun paperTradeEventDao(): PaperTradeEventDao
+    abstract fun paperTradeEventDao(): PaperTradeEventDao\n    abstract fun predictionSnapshotDao(): PredictionSnapshotDao
 
     companion object {
         @Volatile private var INSTANCE: HalleyDatabase? = null
@@ -494,7 +494,7 @@ abstract class HalleyDatabase : RoomDatabase() {
                     context.applicationContext,
                     HalleyDatabase::class.java,
                     "halley_mobile.db"
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10).build().also { INSTANCE = it }
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11).build().also { INSTANCE = it }
             }
     }
 }
