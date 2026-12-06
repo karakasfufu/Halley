@@ -161,7 +161,7 @@ interface PaperTradeDao {
     @Query("SELECT * FROM paper_trades ORDER BY createdAtMillis DESC LIMIT :limit")
     suspend fun latest(limit: Int = 100): List<PaperTradeEntity>
 
-    @Query("SELECT * FROM paper_trades WHERE ticker = :ticker AND status LIKE 'açık%' OR ticker = :ticker AND status = 'bekliyor' ORDER BY createdAtMillis DESC")
+    @Query("SELECT * FROM paper_trades WHERE (ticker = :ticker AND status LIKE 'açık%') OR (ticker = :ticker AND status = 'bekliyor') ORDER BY createdAtMillis DESC")
     suspend fun openForTicker(ticker: String): List<PaperTradeEntity>
 
     @Query("SELECT id FROM paper_trades WHERE id = :id LIMIT 1")
