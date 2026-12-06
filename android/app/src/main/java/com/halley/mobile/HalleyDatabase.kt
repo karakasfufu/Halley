@@ -194,7 +194,7 @@ interface NewsAnalysisDao {
     @Query("SELECT id FROM news_analyses")
     suspend fun existingIds(): List<String>
 
-    @Query("SELECT * FROM news_analyses WHERE ticker = :ticker ORDER BY analyzedAtMillis DESC LIMIT :limit")
+    @Query("SELECT na.* FROM news_analyses na LEFT JOIN market_news mn ON mn.id = na.newsId WHERE na.ticker = :ticker ORDER BY mn.publishedAtMillis DESC, na.analyzedAtMillis DESC LIMIT :limit")
     suspend fun latestForTicker(ticker: String, limit: Int = 10): List<NewsAnalysisEntity>
 }
 
