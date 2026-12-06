@@ -237,13 +237,9 @@ object TechnicalAnalysis {
         val prior60 = bars.takeLast(61).dropLast(1)
         val last20 = bars.takeLast(20)
         val recentDate = LocalDate.parse(bars.last().date)
-        var weekdayGap = 0
-        var dayCursor = recentDate
-        while (dayCursor.isBefore(today)) {
-            dayCursor = dayCursor.plusDays(1)
-            if (dayCursor.dayOfWeek.value <= 5) weekdayGap++
-        }
+        val weekdayGap = BistTradingCalendar.tradingDaysBetween(recentDate, today)
         val warnings = mutableListOf<String>()
+        BistTradingCalendar.holidayCoverageWarning(today)?.let { warnings += it }
         var critical = false
         if (weekdayGap > 3) {
             warnings += "Fiyat verisi güncel değil: son fiyat ${bars.last().date} ($weekdayGap hafta içi günü önce)"
