@@ -6,10 +6,12 @@ on:
     paths:
       - "android/**"
       - ".github/workflows/android-ci.yml"
+      - ".github/scripts/**"
   pull_request:
     paths:
       - "android/**"
       - ".github/workflows/android-ci.yml"
+      - ".github/scripts/**"
   workflow_dispatch:
 
 concurrency:
@@ -43,7 +45,27 @@ jobs:
           gradle-version: "8.9"
 
       - name: Run unit tests and assemble debug APK
-        run: gradle -p android testDebugUnitTest assembleDebug
+        shell: bash
+        run: |
+          set -o pipefail
+          gradle -p android testDebugUnitTest assembleDebug --stacktrace 2>&1 | tee android-build.log
+
+      - name: Publish failure details as annotations
+        if: failure()
+        shell: bash
+        run: python3 .github/scripts/report_android_failures.py android-build.log android/app/build/test-results
+
+      - name: Upload test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: halley-android-test-reports
+          path: |
+            android/app/build/reports/tests/
+            android/app/build/test-results/
+            android-build.log
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
