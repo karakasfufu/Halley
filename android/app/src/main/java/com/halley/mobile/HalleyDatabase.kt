@@ -122,6 +122,52 @@ data class MarketRegimeEntity(
     val calculatedAtMillis: Long
 )
 
+@Entity(tableName = "paper_trades")
+data class PaperTradeEntity(
+    @androidx.room.PrimaryKey val id: String,
+    val ticker: String,
+    val signalDate: String,
+    val source: String,
+    val scenarioType: String,
+    val plannedEntry: Double,
+    val breakoutAlarm: Double?,
+    val stopLoss: Double,
+    val takeProfit1: Double,
+    val takeProfit2: Double,
+    val validityBars: Int,
+    val realEntryDate: String?,
+    val realEntryPrice: Double?,
+    val status: String,
+    val entryDate: String?,
+    val entryPrice: Double?,
+    val exitDate: String?,
+    val outcome: String?,
+    val legsSummary: String,
+    val grossReturnPercent: Double?,
+    val netReturnPercent: Double?,
+    val riskMultiple: Double?,
+    val tp1Reached: Boolean,
+    val lastClose: Double?,
+    val eventsSummary: String,
+    val createdAtMillis: Long,
+    val updatedAtMillis: Long
+)
+
+@Dao
+interface PaperTradeDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(row: PaperTradeEntity)
+
+    @Query("SELECT * FROM paper_trades ORDER BY createdAtMillis DESC LIMIT :limit")
+    suspend fun latest(limit: Int = 100): List<PaperTradeEntity>
+
+    @Query("SELECT * FROM paper_trades WHERE ticker = :ticker AND status LIKE 'açık%' OR ticker = :ticker AND status = 'bekliyor' ORDER BY createdAtMillis DESC")
+    suspend fun openForTicker(ticker: String): List<PaperTradeEntity>
+
+    @Query("SELECT id FROM paper_trades WHERE id = :id LIMIT 1")
+    suspend fun findId(id: String): String?
+}
+
 @Dao
 interface TradeJournalDao {
     @Insert
@@ -147,6 +193,9 @@ interface NewsAnalysisDao {
 
     @Query("SELECT id FROM news_analyses")
     suspend fun existingIds(): List<String>
+
+    @Query("SELECT * FROM news_analyses WHERE ticker = :ticker ORDER BY analyzedAtMillis DESC LIMIT :limit")
+    suspend fun latestForTicker(ticker: String, limit: Int = 10): List<NewsAnalysisEntity>
 }
 
 @Dao
@@ -212,8 +261,8 @@ interface TechnicalSnapshotDao {
 }
 
 @Database(
-    entities = [DailyPriceEntity::class, TechnicalSnapshotEntity::class, MarketRegimeEntity::class, TrackedTickerEntity::class, NewsItemEntity::class, NewsAnalysisEntity::class, TradeJournalEntity::class],
-    version = 8,
+    entities = [DailyPriceEntity::class, TechnicalSnapshotEntity::class, MarketRegimeEntity::class, TrackedTickerEntity::class, NewsItemEntity::class, NewsAnalysisEntity::class, TradeJournalEntity::class, PaperTradeEntity::class],
+    version = 9,
     exportSchema = false
 )
 abstract class HalleyDatabase : RoomDatabase() {
@@ -224,6 +273,7 @@ abstract class HalleyDatabase : RoomDatabase() {
     abstract fun newsDao(): NewsDao
     abstract fun newsAnalysisDao(): NewsAnalysisDao
     abstract fun tradeJournalDao(): TradeJournalDao
+    abstract fun paperTradeDao(): PaperTradeDao
 
     companion object {
         @Volatile private var INSTANCE: HalleyDatabase? = null
@@ -349,13 +399,47 @@ abstract class HalleyDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("""CREATE TABLE IF NOT EXISTS paper_trades (
+                    id TEXT NOT NULL PRIMARY KEY,
+                    ticker TEXT NOT NULL,
+                    signalDate TEXT NOT NULL,
+                    source TEXT NOT NULL,
+                    scenarioType TEXT NOT NULL,
+                    plannedEntry REAL NOT NULL,
+                    breakoutAlarm REAL,
+                    stopLoss REAL NOT NULL,
+                    takeProfit1 REAL NOT NULL,
+                    takeProfit2 REAL NOT NULL,
+                    validityBars INTEGER NOT NULL,
+                    realEntryDate TEXT,
+                    realEntryPrice REAL,
+                    status TEXT NOT NULL,
+                    entryDate TEXT,
+                    entryPrice REAL,
+                    exitDate TEXT,
+                    outcome TEXT,
+                    legsSummary TEXT NOT NULL,
+                    grossReturnPercent REAL,
+                    netReturnPercent REAL,
+                    riskMultiple REAL,
+                    tp1Reached INTEGER NOT NULL,
+                    lastClose REAL,
+                    eventsSummary TEXT NOT NULL,
+                    createdAtMillis INTEGER NOT NULL,
+                    updatedAtMillis INTEGER NOT NULL
+                )""")
+            }
+        }
+
         fun get(context: Context): HalleyDatabase =
             INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
                     context.applicationContext,
                     HalleyDatabase::class.java,
                     "halley_mobile.db"
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8).build().also { INSTANCE = it }
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9).build().also { INSTANCE = it }
             }
     }
 }
@@ -440,4 +524,49 @@ fun NewsAnalysisResult.toEntity(analyzedAtMillis: Long): NewsAnalysisEntity =
         outputTokens = outputTokens,
         estimatedUsd = estimatedUsd,
         analyzedAtMillis = analyzedAtMillis
+    )
+
+fun PaperTradeEntity.toRecord(): PaperTradeRecord = PaperTradeRecord(
+    ticker = ticker,
+    signalDate = signalDate,
+    source = source,
+    scenarioType = scenarioType,
+    plannedEntry = plannedEntry,
+    breakoutAlarm = breakoutAlarm,
+    stopLoss = stopLoss,
+    takeProfit1 = takeProfit1,
+    takeProfit2 = takeProfit2,
+    validityBars = validityBars,
+    realEntryDate = realEntryDate,
+    realEntryPrice = realEntryPrice
+)
+
+fun PaperTradeEntity.applyEvaluation(result: PaperTradeEvaluation, updatedAt: Long): PaperTradeEntity = copy(
+    status = result.status,
+    entryDate = result.entryDate ?: entryDate,
+    entryPrice = result.entryPrice ?: entryPrice,
+    exitDate = result.exitDate ?: exitDate,
+    outcome = result.outcome ?: outcome,
+    legsSummary = result.legs.joinToString(" · ") { "${(it.fraction * 100).toInt()}% ${it.reason}: ${"%.2f".format(java.util.Locale.US, it.price)}" },
+    grossReturnPercent = result.grossReturnPercent ?: grossReturnPercent,
+    netReturnPercent = result.netReturnPercent ?: netReturnPercent,
+    riskMultiple = result.riskMultiple ?: riskMultiple,
+    tp1Reached = result.tp1Reached || tp1Reached,
+    lastClose = result.lastClose ?: lastClose,
+    eventsSummary = result.events.joinToString(" | "),
+    updatedAtMillis = updatedAt
+)
+
+fun PaperTradeRecord.toEntity(id: String, result: PaperTradeEvaluation, now: Long): PaperTradeEntity =
+    PaperTradeEntity(
+        id = id, ticker = ticker, signalDate = signalDate, source = source,
+        scenarioType = scenarioType, plannedEntry = plannedEntry, breakoutAlarm = breakoutAlarm,
+        stopLoss = stopLoss, takeProfit1 = takeProfit1, takeProfit2 = takeProfit2,
+        validityBars = validityBars, realEntryDate = realEntryDate, realEntryPrice = realEntryPrice,
+        status = result.status, entryDate = result.entryDate, entryPrice = result.entryPrice,
+        exitDate = result.exitDate, outcome = result.outcome,
+        legsSummary = result.legs.joinToString(" · ") { "${(it.fraction * 100).toInt()}% ${it.reason}: ${"%.2f".format(java.util.Locale.US, it.price)}" },
+        grossReturnPercent = result.grossReturnPercent, netReturnPercent = result.netReturnPercent,
+        riskMultiple = result.riskMultiple, tp1Reached = result.tp1Reached, lastClose = result.lastClose,
+        eventsSummary = result.events.joinToString(" | "), createdAtMillis = now, updatedAtMillis = now
     )
