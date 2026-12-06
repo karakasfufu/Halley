@@ -65,16 +65,16 @@ object TradePlanEngine {
     private fun riskLevel(points: Int): String =
         if (points <= 1) "düşük" else if (points <= 3) "orta" else "yüksek"
 
-    private fun riskPoints(risks: List<String>): Int = risks.sumOf {
-        when {
-            it.startsWith("Risk/getiri elverişsiz") -> 4
-            it.startsWith("Haber olumlu ama teknik trend") ||
-                it.startsWith("Düşük likidite") ||
-                it.startsWith("Haberden bu yana") ||
-                it.startsWith("Haber olumlu ama fiyat") ||
-                it.startsWith("Vade içinde") ||
-                it.startsWith("Temettü düşüşü") -> 2
-            it.contains("yarım veri") -> 0
+    private fun riskPoints(risks: List<String>): Int = risks.fold(0) { total, risk ->
+        total + when {
+            risk.startsWith("Risk/getiri elverişsiz") -> 4
+            risk.startsWith("Haber olumlu ama teknik trend") ||
+                risk.startsWith("Düşük likidite") ||
+                risk.startsWith("Haberden bu yana") ||
+                risk.startsWith("Haber olumlu ama fiyat") ||
+                risk.startsWith("Vade içinde") ||
+                risk.startsWith("Temettü düşüşü") -> 2
+            risk.contains("yarım veri") -> 0
             else -> 1
         }
     }
