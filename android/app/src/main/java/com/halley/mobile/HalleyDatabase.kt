@@ -53,6 +53,32 @@ data class TechnicalSnapshotEntity(
     @ColumnInfo(defaultValue = "''") val notes: String
 )
 
+@Entity(tableName = "market_regime")
+data class MarketRegimeEntity(
+    @androidx.room.PrimaryKey val id: Int = 1,
+    val asOf: String,
+    val benchmarkClose: Double,
+    val ema50: Double,
+    val ema200: Double,
+    val trend: String,
+    val atr20Percent: Double?,
+    val volatilityPercentile: Double?,
+    val volatility: String?,
+    val breadthPercent: Double?,
+    val breadthCount: Int,
+    val summary: String,
+    val calculatedAtMillis: Long
+)
+
+@Dao
+interface MarketRegimeDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun save(regime: MarketRegimeEntity)
+
+    @Query("SELECT * FROM market_regime WHERE id = 1")
+    suspend fun latest(): MarketRegimeEntity?
+}
+
 @Dao
 interface DailyPriceDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -78,13 +104,14 @@ interface TechnicalSnapshotDao {
 }
 
 @Database(
-    entities = [DailyPriceEntity::class, TechnicalSnapshotEntity::class],
-    version = 3,
+    entities = [DailyPriceEntity::class, TechnicalSnapshotEntity::class, MarketRegimeEntity::class],
+    version = 4,
     exportSchema = false
 )
 abstract class HalleyDatabase : RoomDatabase() {
     abstract fun dailyPriceDao(): DailyPriceDao
     abstract fun technicalSnapshotDao(): TechnicalSnapshotDao
+    abstract fun marketRegimeDao(): MarketRegimeDao
 
     companion object {
         @Volatile private var INSTANCE: HalleyDatabase? = null
@@ -126,13 +153,33 @@ abstract class HalleyDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("""CREATE TABLE IF NOT EXISTS market_regime (
+                    id INTEGER NOT NULL PRIMARY KEY,
+                    asOf TEXT NOT NULL,
+                    benchmarkClose REAL NOT NULL,
+                    ema50 REAL NOT NULL,
+                    ema200 REAL NOT NULL,
+                    trend TEXT NOT NULL,
+                    atr20Percent REAL,
+                    volatilityPercentile REAL,
+                    volatility TEXT,
+                    breadthPercent REAL,
+                    breadthCount INTEGER NOT NULL,
+                    summary TEXT NOT NULL,
+                    calculatedAtMillis INTEGER NOT NULL
+                )""")
+            }
+        }
+
         fun get(context: Context): HalleyDatabase =
             INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
                     context.applicationContext,
                     HalleyDatabase::class.java,
                     "halley_mobile.db"
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3).build().also { INSTANCE = it }
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4).build().also { INSTANCE = it }
             }
     }
 }
@@ -168,4 +215,21 @@ fun TechnicalSnapshot.toEntity(calculatedAtMillis: Long): TechnicalSnapshotEntit
         volumeRatio = volumeRatio,
         lockedLastDay = lockedLastDay,
         notes = notes.joinToString(" | ")
+    )
+
+
+fun MarketRegimeSnapshot.toEntity(calculatedAtMillis: Long): MarketRegimeEntity =
+    MarketRegimeEntity(
+        asOf = asOf,
+        benchmarkClose = benchmarkClose,
+        ema50 = ema50,
+        ema200 = ema200,
+        trend = trend,
+        atr20Percent = atr20Percent,
+        volatilityPercentile = volatilityPercentile,
+        volatility = volatility,
+        breadthPercent = breadthPercent,
+        breadthCount = breadthCount,
+        summary = summary,
+        calculatedAtMillis = calculatedAtMillis
     )
