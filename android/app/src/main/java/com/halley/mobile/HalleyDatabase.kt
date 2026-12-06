@@ -169,6 +169,44 @@ data class PaperTradeEventEntity(
     val createdAtMillis: Long
 )
 
+
+@Entity(tableName = "prediction_snapshots", indices = [Index(value = ["ticker", "signalDate"])])
+data class PredictionSnapshotEntity(
+    @androidx.room.PrimaryKey val tradeId: String,
+    val ticker: String,
+    val signalDate: String,
+    val capturedAtMillis: Long,
+    val strategyVersion: String,
+    val priceDate: String,
+    val priceOpen: Double?,
+    val priceHigh: Double?,
+    val priceLow: Double?,
+    val priceClose: Double,
+    val priceVolume: Long,
+    val technicalJson: String,
+    val regimeJson: String,
+    val newsAnalysisId: String,
+    val newsJson: String,
+    val planJson: String,
+    val dataSource: String,
+    val dataFetchedAtMillis: Long
+)
+
+@Dao
+interface PredictionSnapshotDao {
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun append(snapshot: PredictionSnapshotEntity)
+
+    @Query("SELECT * FROM prediction_snapshots WHERE tradeId = :tradeId LIMIT 1")
+    suspend fun forTrade(tradeId: String): PredictionSnapshotEntity?
+
+    @Query("SELECT * FROM prediction_snapshots ORDER BY capturedAtMillis DESC LIMIT :limit")
+    suspend fun latest(limit: Int = 100): List<PredictionSnapshotEntity>
+
+    @Query("SELECT COUNT(*) FROM prediction_snapshots")
+    suspend fun count(): Int
+}
+
 @Dao
 interface PaperTradeEventDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
@@ -308,7 +346,8 @@ abstract class HalleyDatabase : RoomDatabase() {
     abstract fun newsAnalysisDao(): NewsAnalysisDao
     abstract fun tradeJournalDao(): TradeJournalDao
     abstract fun paperTradeDao(): PaperTradeDao
-    abstract fun paperTradeEventDao(): PaperTradeEventDao\n    abstract fun predictionSnapshotDao(): PredictionSnapshotDao
+    abstract fun paperTradeEventDao(): PaperTradeEventDao
+    abstract fun predictionSnapshotDao(): PredictionSnapshotDao
 
     companion object {
         @Volatile private var INSTANCE: HalleyDatabase? = null
@@ -485,6 +524,33 @@ abstract class HalleyDatabase : RoomDatabase() {
                 )""")
                 db.execSQL("CREATE INDEX IF NOT EXISTS index_paper_trade_events_tradeId ON paper_trade_events(tradeId)")
                 db.execSQL("CREATE INDEX IF NOT EXISTS index_paper_trade_events_createdAtMillis ON paper_trade_events(createdAtMillis)")
+            }
+        }
+
+
+        private val MIGRATION_10_11 = object : Migration(10, 11) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("""CREATE TABLE IF NOT EXISTS prediction_snapshots (
+                    tradeId TEXT NOT NULL PRIMARY KEY,
+                    ticker TEXT NOT NULL,
+                    signalDate TEXT NOT NULL,
+                    capturedAtMillis INTEGER NOT NULL,
+                    strategyVersion TEXT NOT NULL,
+                    priceDate TEXT NOT NULL,
+                    priceOpen REAL,
+                    priceHigh REAL,
+                    priceLow REAL,
+                    priceClose REAL NOT NULL,
+                    priceVolume INTEGER NOT NULL,
+                    technicalJson TEXT NOT NULL,
+                    regimeJson TEXT NOT NULL,
+                    newsAnalysisId TEXT NOT NULL,
+                    newsJson TEXT NOT NULL,
+                    planJson TEXT NOT NULL,
+                    dataSource TEXT NOT NULL,
+                    dataFetchedAtMillis INTEGER NOT NULL
+                )""")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_prediction_snapshots_ticker_signalDate ON prediction_snapshots(ticker, signalDate)")
             }
         }
 
