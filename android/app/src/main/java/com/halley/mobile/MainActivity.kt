@@ -80,6 +80,8 @@ private fun DashboardScreen() {
     var latest by remember { mutableStateOf("Günlük tarama planlandı") }
     var analysis by remember { mutableStateOf<TechnicalSnapshot?>(null) }
     var tradePlan by remember { mutableStateOf<TradePlanResult?>(null) }
+    var backtestResult by remember { mutableStateOf<BacktestResult?>(null) }
+    var backtestStatus by remember { mutableStateOf("Geçmiş test için veri bekleniyor") }
     var regimeSummary by remember { mutableStateOf("Piyasa rejimi henüz hesaplanmadı") }
     var scannedSnapshots by remember { mutableStateOf<List<TechnicalSnapshotEntity>>(emptyList()) }
     var newsItems by remember { mutableStateOf<List<NewsItemEntity>>(emptyList()) }
@@ -122,6 +124,13 @@ private fun DashboardScreen() {
                 dao.upsertAll(bars.toEntities("THYAO", System.currentTimeMillis()))
                 analysis = TechnicalAnalysis.analyze("THYAO", bars, today = LocalDate.now())
                 tradePlan = TradePlanEngine.create(analysis, TradeNewsContext())
+                try {
+                    backtestResult = HistoricalBacktestEngine.run(bars, BacktestConfig(initialCapital = 50_000.0))
+                    backtestStatus = "THYAO · SMA 20/50 kesişimi · sonraki seans açılışında giriş"
+                } catch (e: Exception) {
+                    backtestResult = null
+                    backtestStatus = e.message ?: "Geçmiş test yapılamadı"
+                }
                 latest = "THYAO kapanış: ${String.format(Locale.US, "%.2f", last.close)} TL · ${last.date}"
                 status = if (analysis?.criticalDataIssue == true) {
                     "Veri uyarısı: yeni işlem planı oluşturulamaz"
@@ -141,6 +150,13 @@ private fun DashboardScreen() {
                 if (cachedLast != null) {
                     analysis = TechnicalAnalysis.analyze("THYAO", cachedBars, today = LocalDate.now())
                     tradePlan = TradePlanEngine.create(analysis, TradeNewsContext())
+                    try {
+                        backtestResult = HistoricalBacktestEngine.run(cachedBars, BacktestConfig(initialCapital = 50_000.0))
+                        backtestStatus = "THYAO · yerel geçmiş veri · SMA 20/50"
+                    } catch (e: Exception) {
+                        backtestResult = null
+                        backtestStatus = e.message ?: "Geçmiş test yapılamadı"
+                    }
                     latest = "THYAO önbellek kapanışı: ${String.format(Locale.US, "%.2f", cachedLast.close)} TL · ${cachedLast.date}"
                     status = "İnternet bağlantısı yok · yerel veri kullanılıyor"
                 } else {
@@ -344,6 +360,37 @@ private fun DashboardScreen() {
                             Text("Güven ${String.format(Locale.US, "%.0f", impact.confidence * 100)}% · etki ${impact.impact}/5 · ${impact.persistence}",
                                 color = Color(0xFF7F8DA3), fontSize = 10.sp)
                         }
+                    }
+                }
+            }
+            item {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFF172438)),
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                        Text("GEÇMİŞ VERİ STRATEJİ TESTİ", color = Color(0xFF9AA8BC), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        Text(backtestStatus, color = Color(0xFF9AA8BC), fontSize = 10.sp)
+                        val result = backtestResult
+                        if (result == null) {
+                            Text("Yeterli geçmiş veri geldiğinde test sonucu burada gösterilir.", color = Color.White, fontSize = 12.sp)
+                        } else {
+                            IndicatorRow("Başlangıç sermayesi (TL)", result.initialCapital)
+                            IndicatorRow("Test sonu sermaye (TL)", result.finalCapital)
+                            Text("Getiri: ${String.format(Locale.US, "%.2f", result.totalReturnPercent)}% · Maks. düşüş: ${String.format(Locale.US, "%.2f", result.maxDrawdownPercent)}%",
+                                color = if (result.totalReturnPercent >= 0.0) Color(0xFF7DD3A7) else Color(0xFFFF8A80), fontSize = 12.sp)
+                            Text("İşlem: ${result.tradeCount} · Kazanma: ${String.format(Locale.US, "%.1f", result.winRatePercent)}% · Kâr faktörü: ${result.profitFactor?.let { String.format(Locale.US, "%.2f", it) } ?: "hesaplanamadı"}",
+                                color = Color.White, fontSize = 11.sp)
+                            Text("İşlem başı ortalama net sonuç: ${String.format(Locale.US, "%.2f", result.expectancy)} TL",
+                                color = Color(0xFF9AA8BC), fontSize = 11.sp)
+                            result.trades.takeLast(5).reversed().forEach { trade ->
+                                Text("${trade.entryDate} → ${trade.exitDate} · ${trade.exitReason} · ${String.format(Locale.US, "%.2f", trade.netPnl)} TL",
+                                    color = if (trade.netPnl >= 0.0) Color(0xFF7DD3A7) else Color(0xFFFF8A80), fontSize = 10.sp)
+                            }
+                        }
+                        Text("Model: SMA 20/50 yukarı kesişimi, sonraki seans açılışında giriş, ATR tabanlı stop, 2R hedef. Komisyon ve kayma dahil. Geçmiş performans geleceği garanti etmez.",
+                            color = Color(0xFF7F8DA3), fontSize = 10.sp)
                     }
                 }
             }
