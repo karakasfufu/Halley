@@ -45,7 +45,7 @@ class KapDisclosureClient {
             .put("period", "")
             .put("fromSrc", false)
             .put("srcCategory", "")
-            .put("disclosureIndexList", "")
+            .put("disclosureIndexList", JSONArray())
         val request = Request.Builder()
             .url("https://www.kap.org.tr/tr/api/disclosure/members/byCriteria")
             .header("User-Agent", "Mozilla/5.0 Halley Android")
