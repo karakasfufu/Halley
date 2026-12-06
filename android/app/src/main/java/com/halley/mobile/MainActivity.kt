@@ -244,6 +244,13 @@ private fun DashboardScreen() {
                     ) { Text(if (isAnalyzingNews) "Analiz ediliyor..." else "Haberleri analiz et") }
                     Button(
                         modifier = Modifier.fillMaxWidth(),
+                        onClick = {
+                            ScanScheduler.runNow(context)
+                            aiStatus = "Tam BIST taraması kuyruğa alındı."
+                        }
+                    ) { Text("Tam BIST taramasını başlat") }
+                    Button(
+                        modifier = Modifier.fillMaxWidth(),
                         onClick = { refreshKey++ }
                     ) { Text("Ekranı yenile") }
                 }
