@@ -53,6 +53,18 @@ data class TechnicalSnapshotEntity(
     @ColumnInfo(defaultValue = "''") val notes: String
 )
 
+@Entity(tableName = "market_news")
+data class NewsItemEntity(
+    @androidx.room.PrimaryKey val id: String,
+    val title: String,
+    val url: String,
+    val source: String,
+    val publishedAtMillis: Long,
+    val summary: String,
+    val matchedTickersCsv: String,
+    val fetchedAtMillis: Long
+)
+
 @Entity(tableName = "tracked_tickers")
 data class TrackedTickerEntity(
     @androidx.room.PrimaryKey val ticker: String,
@@ -76,6 +88,18 @@ data class MarketRegimeEntity(
     val summary: String,
     val calculatedAtMillis: Long
 )
+
+@Dao
+interface NewsDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(rows: List<NewsItemEntity>)
+
+    @Query("SELECT * FROM market_news ORDER BY publishedAtMillis DESC LIMIT :limit")
+    suspend fun latest(limit: Int = 100): List<NewsItemEntity>
+
+    @Query("DELETE FROM market_news WHERE publishedAtMillis < :cutoff")
+    suspend fun deleteOlderThan(cutoff: Long)
+}
 
 @Dao
 interface TrackedTickerDao {
@@ -126,8 +150,8 @@ interface TechnicalSnapshotDao {
 }
 
 @Database(
-    entities = [DailyPriceEntity::class, TechnicalSnapshotEntity::class, MarketRegimeEntity::class, TrackedTickerEntity::class],
-    version = 5,
+    entities = [DailyPriceEntity::class, TechnicalSnapshotEntity::class, MarketRegimeEntity::class, TrackedTickerEntity::class, NewsItemEntity::class],
+    version = 6,
     exportSchema = false
 )
 abstract class HalleyDatabase : RoomDatabase() {
@@ -135,6 +159,7 @@ abstract class HalleyDatabase : RoomDatabase() {
     abstract fun technicalSnapshotDao(): TechnicalSnapshotDao
     abstract fun marketRegimeDao(): MarketRegimeDao
     abstract fun trackedTickerDao(): TrackedTickerDao
+    abstract fun newsDao(): NewsDao
 
     companion object {
         @Volatile private var INSTANCE: HalleyDatabase? = null
@@ -206,13 +231,28 @@ abstract class HalleyDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("""CREATE TABLE IF NOT EXISTS market_news (
+                    id TEXT NOT NULL PRIMARY KEY,
+                    title TEXT NOT NULL,
+                    url TEXT NOT NULL,
+                    source TEXT NOT NULL,
+                    publishedAtMillis INTEGER NOT NULL,
+                    summary TEXT NOT NULL,
+                    matchedTickersCsv TEXT NOT NULL,
+                    fetchedAtMillis INTEGER NOT NULL
+                )""")
+            }
+        }
+
         fun get(context: Context): HalleyDatabase =
             INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
                     context.applicationContext,
                     HalleyDatabase::class.java,
                     "halley_mobile.db"
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5).build().also { INSTANCE = it }
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6).build().also { INSTANCE = it }
             }
     }
 }
@@ -265,4 +305,17 @@ fun MarketRegimeSnapshot.toEntity(calculatedAtMillis: Long): MarketRegimeEntity 
         breadthCount = breadthCount,
         summary = summary,
         calculatedAtMillis = calculatedAtMillis
+    )
+
+
+fun MarketNewsItem.toEntity(fetchedAtMillis: Long): NewsItemEntity =
+    NewsItemEntity(
+        id = id,
+        title = title,
+        url = url,
+        source = source,
+        publishedAtMillis = publishedAtMillis,
+        summary = summary,
+        matchedTickersCsv = matchedTickers.joinToString(","),
+        fetchedAtMillis = fetchedAtMillis
     )
