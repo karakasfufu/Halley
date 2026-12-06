@@ -41,6 +41,8 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.time.LocalDate
+import java.time.YearMonth
+import java.time.ZoneId
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -144,12 +146,16 @@ private fun DashboardScreen() {
                 Text("HALLEY", color = Color(0xFF7DD3A7), fontSize = 13.sp, fontWeight = FontWeight.Bold)
                 Text("Swing Trader", color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Bold)
                 Text("BIST analiz terminali · Android Edition", color = Color(0xFF9AA8BC), fontSize = 13.sp)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = {
-                        apiKeyInput = ""
-                        showKeyDialog = true
-                    }) { Text(if (hasApiKey) "API anahtarı ayarlandı" else "OpenAI API anahtarı") }
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(
+                        modifier = Modifier.fillMaxWidth(),
+                        onClick = {
+                            apiKeyInput = ""
+                            showKeyDialog = true
+                        }
+                    ) { Text(if (hasApiKey) "API anahtarı ayarlandı" else "OpenAI API anahtarı") }
+                    Button(
+                        modifier = Modifier.fillMaxWidth(),
                         enabled = !isAnalyzingNews,
                         onClick = {
                             val key = ApiKeyStore(context).read()
@@ -159,52 +165,63 @@ private fun DashboardScreen() {
                                 isAnalyzingNews = true
                                 aiStatus = "Son haberler analiz ediliyor..."
                                 scope.launch {
-                                    val result = withContext(Dispatchers.IO) {
-                                        val db = HalleyDatabase.get(context)
-                                        val existing = db.newsAnalysisDao().existingIds().toSet()
-                                        val rows = db.newsDao().latest(30)
-                                        val analyzer = OpenAiNewsAnalyzer()
-                                        val saved = mutableListOf<NewsAnalysisEntity>()
-                                        var spend = 0.0
-                                        var processed = 0
-                                        for (row in rows) {
-                                            if (processed >= 5) break
-                                            val tickers = row.matchedTickersCsv.split(",").map { it.trim() }.filter { it.isNotBlank() }
-                                            if (tickers.isEmpty() || tickers.all { "${row.id}_$it" in existing }) continue
-                                            val news = MarketNewsItem(
-                                                row.id, row.title, row.url, row.source, row.publishedAtMillis,
-                                                row.summary, tickers
-                                            )
-                                            val outputs = analyzer.analyze(news, key)
-                                            val fresh = outputs.filter { "${it.newsId}_${it.ticker}" !in existing }
-                                            if (fresh.isNotEmpty()) {
-                                                val timestamp = System.currentTimeMillis()
-                                                val entities = fresh.map { it.toEntity(timestamp) }
-                                                db.newsAnalysisDao().upsertAll(entities)
-                                                saved += entities
-                                                spend += fresh.sumOf { it.estimatedUsd }
+                                    try {
+                                        val result = withContext(Dispatchers.IO) {
+                                            val db = HalleyDatabase.get(context)
+                                            val existing = db.newsAnalysisDao().existingIds().toMutableSet()
+                                            val rows = db.newsDao().latest(30)
+                                            val analyzer = OpenAiNewsAnalyzer()
+                                            val saved = mutableListOf<NewsAnalysisEntity>()
+                                            val monthStart = YearMonth.now().atDay(1).atStartOfDay(ZoneId.systemDefault())
+                                                .toInstant().toEpochMilli()
+                                            var spend = db.newsAnalysisDao().spendSince(monthStart)
+                                            var processed = 0
+                                            for (row in rows) {
+                                                if (processed >= 5 || spend >= 10.0) break
+                                                val tickers = row.matchedTickersCsv.split(",").map { it.trim() }.filter { it.isNotBlank() }
+                                                if (tickers.isEmpty() || tickers.all { "${row.id}_$it" in existing }) continue
+                                                val estimatedMax = ((row.title.length + row.summary.length) / 3.0 + 800.0) * 0.25 / 1_000_000.0 +
+                                                    1800.0 * 2.0 / 1_000_000.0
+                                                if (spend + estimatedMax > 10.0) break
+                                                val news = MarketNewsItem(
+                                                    row.id, row.title, row.url, row.source, row.publishedAtMillis,
+                                                    row.summary, tickers
+                                                )
+                                                val outputs = analyzer.analyze(news, key)
+                                                val fresh = outputs.filter { "${it.newsId}_${it.ticker}" !in existing }
+                                                if (fresh.isNotEmpty()) {
+                                                    val timestamp = System.currentTimeMillis()
+                                                    val entities = fresh.map { it.toEntity(timestamp) }
+                                                    db.newsAnalysisDao().upsertAll(entities)
+                                                    saved += entities
+                                                    fresh.forEach { existing += "${it.newsId}_${it.ticker}" }
+                                                    spend += fresh.sumOf { it.estimatedUsd }
+                                                }
+                                                processed++
                                             }
-                                            processed++
+                                            val latestAnalyses = db.newsAnalysisDao().latest(100)
+                                            Triple(saved, latestAnalyses.firstOrNull { it.ticker == "THYAO" }, spend)
                                         }
-                                        val latestAnalyses = db.newsAnalysisDao().latest(100)
-                                        Triple(saved, latestAnalyses.firstOrNull { it.ticker == "THYAO" }, spend)
-                                    }
-                                    newsItems = HalleyDatabase.get(context).newsDao().latest(40)
-                                    val thyaoNews = result.second
-                                    if (thyaoNews != null && analysis != null) {
-                                        tradePlan = TradePlanEngine.create(
-                                            analysis,
-                                            TradeNewsContext(
-                                                score = thyaoNews.score,
-                                                direction = thyaoNews.direction,
-                                                confidence = thyaoNews.confidence,
-                                                persistence = thyaoNews.persistence,
-                                                reason = thyaoNews.reason
+                                        newsItems = HalleyDatabase.get(context).newsDao().latest(40)
+                                        val thyaoNews = result.second
+                                        if (thyaoNews != null && analysis != null) {
+                                            tradePlan = TradePlanEngine.create(
+                                                analysis,
+                                                TradeNewsContext(
+                                                    score = thyaoNews.score,
+                                                    direction = thyaoNews.direction,
+                                                    confidence = thyaoNews.confidence,
+                                                    persistence = thyaoNews.persistence,
+                                                    reason = thyaoNews.reason
+                                                )
                                             )
-                                        )
+                                        }
+                                        aiStatus = "${result.first.size} haber-hisse sonucu kaydedildi · bu ay tahmini harcama ${String.format(Locale.US, "%.4f", result.third)} $"
+                                    } catch (e: Exception) {
+                                        aiStatus = "Haber analizi başarısız: ${e.message ?: "bilinmeyen hata"}"
+                                    } finally {
+                                        isAnalyzingNews = false
                                     }
-                                    aiStatus = "${result.first.size} haber-hisse sonucu kaydedildi · tahmini maliyet ${String.format(Locale.US, "%.4f", result.third)} $"
-                                    isAnalyzingNews = false
                                 }
                             }
                         }
@@ -426,13 +443,7 @@ private fun DashboardScreen() {
                 }) { Text("Kaydet") }
             },
             dismissButton = {
-                TextButton(onClick = {
-                    ApiKeyStore(context).save("")
-                    hasApiKey = false
-                    apiKeyInput = ""
-                    showKeyDialog = false
-                    aiStatus = "API anahtarı kaldırıldı."
-                }) { Text("Anahtarı sil") }
+                TextButton(onClick = { showKeyDialog = false }) { Text("İptal") }
             }
         )
     }
