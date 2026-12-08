@@ -13,7 +13,6 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
-import org.junit.Assert.fail
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -74,14 +73,14 @@ class DatabaseMigrationTest {
             // New tables are usable after the chain.
             room.scanRunDao().save(ScanRunEntity("r1", "test", 1, 1, null, ScanRunStatus.RUNNING, 10, 0, 0, 0, 0, 0, 0, 0, null, 0, ""))
             assertNotNull(room.scanRunDao().latest())
-            assertEquals(14, room.openHelper.readableDatabase.version)
+            assertEquals(15, room.openHelper.readableDatabase.version)
         } finally {
             room.close()
         }
     }
 
     @Test
-    fun migratesFromVersion10WithVirtualTradesAndEnforcesAppendOnlyLedger() = runBlocking {
+    fun migratesFromVersion10KeepsOldVirtualTradeRowsUntouched() = runBlocking {
         createRaw(10) { db ->
             db.execSQL(v1Schema)
             HalleyDatabase.ALL_MIGRATIONS.take(9).forEach { it.migrate(db) } // 1 -> 10
@@ -93,32 +92,27 @@ class DatabaseMigrationTest {
         }
         val room = openWithRoom()
         try {
-            assertEquals(1, room.paperTradeDao().allHistory().size)
-            assertEquals(1, room.paperTradeEventDao().count())
-            assertEquals(1, room.dailyPriceDao().latest("ASELS").size)
+            // Virtual trading was removed from the app, but the user's old rows are not deleted.
             val sql = room.openHelper.writableDatabase
-            expectRejected { sql.execSQL("UPDATE paper_trade_events SET status = 'kapandı' WHERE id = 'e1'") }
-            expectRejected { sql.execSQL("DELETE FROM paper_trade_events WHERE id = 'e1'") }
-            assertEquals(1, room.paperTradeEventDao().count())
+            sql.query("SELECT COUNT(*) FROM paper_trades").use { c -> c.moveToFirst(); assertEquals(1, c.getInt(0)) }
+            sql.query("SELECT COUNT(*) FROM paper_trade_events").use { c -> c.moveToFirst(); assertEquals(1, c.getInt(0)) }
+            assertEquals(1, room.dailyPriceDao().latest("ASELS").size)
+            room.portfolioDao().insert(PortfolioTransactionEntity(ticker = "ASELS", type = PortfolioCalc.BUY, quantity = 10.0, price = 150.0,
+                date = "2026-11-24", stopLoss = null, target = null, note = "", createdAtMillis = 1))
+            assertEquals(1, room.portfolioDao().all().size)
         } finally {
             room.close()
         }
     }
 
     @Test
-    fun freshInstallHasImmutablePredictionSnapshots() = runBlocking {
+    fun notificationHistoryDeduplicatesByKey() = runBlocking {
         val room = HalleyDatabase.build(context, null)
         try {
-            val snapshot = PredictionSnapshotEntity("T_2026-11-24", "T", "2026-11-24", 1, "v", "2026-11-24", 1.0, 2.0, 0.5, 1.5, 10,
-                "{}", "{}", "n", "{}", "{}", "test", 1)
-            room.predictionSnapshotDao().append(snapshot)
-            // A second append with the same id is ignored, never overwritten.
-            room.predictionSnapshotDao().append(snapshot.copy(priceClose = 999.0))
-            assertEquals(1.5, room.predictionSnapshotDao().forTrade("T_2026-11-24")!!.priceClose, 1e-9)
-            val sql = room.openHelper.writableDatabase
-            expectRejected { sql.execSQL("UPDATE prediction_snapshots SET priceClose = 5 WHERE tradeId = 'T_2026-11-24'") }
-            expectRejected { sql.execSQL("DELETE FROM prediction_snapshots") }
-            assertEquals(1, room.predictionSnapshotDao().count())
+            val row = NotificationLogEntity("firsat_2026-11-24_teknik_AAAA", 1, "firsat", "AAAA", "t", "b")
+            assertTrue(room.notificationLogDao().insert(row) >= 0)
+            assertEquals(-1L, room.notificationLogDao().insert(row.copy(body = "ikinci")))
+            assertEquals("b", room.notificationLogDao().latest().single().body)
         } finally {
             room.close()
         }
@@ -131,15 +125,6 @@ class DatabaseMigrationTest {
             assertEquals(index + 1, start)
             assertEquals(start + 1, end)
         }
-        assertEquals(14, versions.last().second)
-    }
-
-    private fun expectRejected(block: () -> Unit) {
-        try {
-            block()
-            fail("append-only table accepted a modification")
-        } catch (e: Exception) {
-            assertTrue(e.message.orEmpty().contains("append-only"))
-        }
+        assertEquals(15, versions.last().second)
     }
 }

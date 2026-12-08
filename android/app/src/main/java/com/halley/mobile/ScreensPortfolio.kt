@@ -1,28 +1,21 @@
-@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
-
 package com.halley.mobile
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.ScrollableTabRow
-import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -31,318 +24,185 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import java.time.LocalDate
+import java.time.ZoneId
 
-private val pagePadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
-
-@Composable
-fun PortfolioScreen(vm: HalleyViewModel, page: Int, onPage: (Int) -> Unit) {
-    val titles = listOf("İşlem planları", "Sanal işlemler", "Performans", "İşlem günlüğü")
-    Column(Modifier.fillMaxSize()) {
-        ScrollableTabRow(selectedTabIndex = page, containerColor = HalleyColors.Background, contentColor = HalleyColors.Primary, edgePadding = 12.dp) {
-            titles.forEachIndexed { index, title ->
-                Tab(selected = page == index, onClick = { onPage(index) },
-                    text = { Text(title, color = if (page == index) HalleyColors.Primary else HalleyColors.TextSecondary, maxLines = 1) })
-            }
-        }
-        when (page) {
-            0 -> PlansPage(vm)
-            1 -> VirtualTradesPage(vm)
-            2 -> PerformancePage(vm)
-            else -> JournalPage(vm)
-        }
-    }
+fun actionColor(action: PortfolioAction): Color = when (action) {
+    PortfolioAction.SAT -> HalleyColors.Negative
+    PortfolioAction.AZALT -> HalleyColors.Warning
+    PortfolioAction.KAR_AL -> HalleyColors.Secondary
+    PortfolioAction.EKLE -> HalleyColors.Positive
+    PortfolioAction.KALSIN -> HalleyColors.TextSecondary
 }
 
 @Composable
-fun PlansPage(vm: HalleyViewModel) {
-    val plans by vm.plans.collectAsState()
-    LaunchedEffect(Unit) { if (plans.loadedAtMillis == null) vm.loadPlans() }
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = pagePadding, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+fun PortfolioScreen(vm: HalleyViewModel) {
+    val state by vm.portfolio.collectAsState()
+    val transactions by vm.transactions.collectAsState()
+    var dialog by remember { mutableStateOf<Pair<String, String?>?>(null) } // (type, preset ticker)
+    var showHistory by rememberSaveable { mutableStateOf(false) }
+    var confirmDelete by remember { mutableStateOf<PortfolioTransactionEntity?>(null) }
+    val totalCost = state.advices.sumOf { it.position.costValue }
+    val totalValue = state.advices.sumOf { a -> a.price?.let { it * a.position.quantity } ?: a.position.costValue }
+
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = listPadding, verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
             HalleyCard {
-                Text("Planlar yalnız son 3 günde yayımlanmış olumlu AI haber analizi olan hisseler için kurulur.",
-                    color = HalleyColors.TextPrimary, fontSize = 13.sp)
-                NoticeText("Giriş, zarar durdur (SL) ve hedefler (TP) teknik seviyelerden hesaplanır. Otomatik emir gönderilmez; seviyeler bilgi amaçlıdır.")
+                Text("Portföyüm", color = HalleyColors.TextPrimary, fontWeight = FontWeight.SemiBold)
+                if (state.advices.isNotEmpty()) {
+                    KeyValue("Maliyet", fmtTl(totalCost))
+                    KeyValue("Güncel değer", fmtTl(totalValue))
+                    KeyValue("Kâr / zarar", fmtTl(totalValue - totalCost) + " (" + fmtSigned((totalValue / totalCost - 1) * 100, 1) + ")",
+                        valueColor(totalValue - totalCost))
+                }
+                NoticeText("Pozisyonlar her otomatik taramada (09:40, 13:30, 18:40) kontrol edilir; SAT / AZALT / KÂR AL / EKLE uyarıları " +
+                    "ayrı bildirim, KALSIN olanlar tek özet bildirim olarak gelir.")
+                state.checkedAtMillis?.let { NoticeText("Son kontrol ${fmtDateTime(it)}" + if (state.livePrices) " · gecikmeli anlık fiyatlarla" else " · kayıtlı kapanış fiyatlarıyla") }
+                state.error?.let { NoticeText(it, HalleyColors.Negative) }
+                if (state.loading) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = vm::loadPlans, enabled = !plans.loading) { Text("Yenile") }
-                    plans.loadedAtMillis?.let { Text("Güncellendi ${fmtAgo(it)}", color = HalleyColors.TextMuted, fontSize = 11.sp,
-                        modifier = Modifier.align(Alignment.CenterVertically)) }
+                    Button(onClick = { dialog = PortfolioCalc.BUY to null }, modifier = Modifier.weight(1f)) { Text("Alış ekle") }
+                    OutlinedButton(onClick = { vm.refreshPortfolio(livePrices = true) }, enabled = !state.loading, modifier = Modifier.weight(1f)) { Text("Şimdi kontrol et") }
                 }
             }
         }
-        if (plans.loading) item { LoadingBlock("Planlar hesaplanıyor…") }
-        plans.error?.let { item { ErrorBanner(it) } }
-        if (!plans.loading && plans.candidates.isEmpty() && plans.error == null) {
-            item { EmptyState("Uygun plan yok", "Önce tarama yap; haberler taramada ücretsiz kural tabanlı analizden geçer (istersen Haberler'den AI ile de analiz edebilirsin). Olumlu ve güncel haber yoksa plan üretilmez.") }
+        if (state.advices.isEmpty() && !state.loading) {
+            item { EmptyState("Portföy boş", "\"Alış ekle\" ile elindeki hisseleri gir: kod, adet, alış fiyatı ve istersen stop/hedef.") }
         }
-        items(plans.candidates, key = { "plan_${it.ticker}" }) { c -> PlanCard(c) { vm.openStock(c.ticker) } }
-        if (plans.blocked.isNotEmpty()) {
-            item { SectionTitle("Engellenen planlar (${plans.blocked.size})") }
-            items(plans.blocked, key = { "blocked_${it.first}" }) { (ticker, reason) ->
-                HalleyCard(onClick = { vm.openStock(ticker) }) {
-                    Text(ticker, color = HalleyColors.TextPrimary, fontWeight = FontWeight.Bold)
-                    NoticeText(reason, HalleyColors.Warning)
+        items(state.advices, key = { "pos_${it.ticker}" }) { a ->
+            HoldingCard(a, onOpen = { vm.openStock(a.ticker) }, onBuy = { dialog = PortfolioCalc.BUY to a.ticker },
+                onSell = { dialog = PortfolioCalc.SELL to a.ticker })
+        }
+        if (transactions.isNotEmpty()) {
+            item {
+                OutlinedButton(onClick = { showHistory = !showHistory }, modifier = Modifier.fillMaxWidth()) {
+                    Text(if (showHistory) "İşlem kayıtlarını gizle" else "İşlem kayıtları (${transactions.size})")
                 }
             }
         }
-    }
-}
-
-@Composable
-fun PlanCard(c: PlanCandidate, onClick: () -> Unit) {
-    val plan = c.plan
-    val best = plan.scenarios.firstOrNull { it.type == plan.bestScenario }
-    HalleyCard(onClick = onClick) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(c.ticker, color = HalleyColors.TextPrimary, fontWeight = FontWeight.Bold, fontSize = 16.sp, modifier = Modifier.weight(1f))
-            Pill("Risk: ${plan.riskLevel ?: "?"}", when (plan.riskLevel) { "düşük" -> HalleyColors.Positive; "orta" -> HalleyColors.Warning; else -> HalleyColors.Negative })
-        }
-        if (!c.freshData) NoticeText("Fiyat verisi son seansa ait değil: yeni sinyal üretilmez, yalnız bilgi amaçlıdır.", HalleyColors.Warning)
-        if (best != null) {
-            Text("${best.name} · ${best.quality}", color = HalleyColors.Primary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-            KeyValue("Giriş", "${fmt(best.entry)} TL")
-            KeyValue("Zarar durdur", "${fmt(best.stopLoss)} TL (${fmtSigned((best.stopLoss / best.entry - 1) * 100, 1)})", HalleyColors.Negative)
-            KeyValue("Hedef 1 / Hedef 2", "${fmt(best.takeProfit1)} / ${fmt(best.takeProfit2)} TL", HalleyColors.Positive)
-            KeyValue("Risk/ödül", "1:${fmt(best.riskReward1, 1)} · 1:${fmt(best.riskReward2, 1)}")
-            NoticeText(best.order)
-        } else {
-            Text("Uygulanabilir giriş senaryosu yok", color = HalleyColors.TextSecondary, fontSize = 13.sp)
-        }
-        NoticeText("Haber (${c.news.source}, ${fmtAgo(c.news.publishedAtMillis)}): ${c.news.title}", HalleyColors.TextSecondary)
-    }
-}
-
-@Composable
-fun PaperTradeRow(trade: PaperTradeEntity, onClick: (() -> Unit)? = null) {
-    val closed = trade.status == "kapandı" || trade.status == "iptal"
-    HalleyCard(onClick = onClick) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(trade.ticker, color = HalleyColors.TextPrimary, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-            Pill(trade.status, if (closed) HalleyColors.TextSecondary else HalleyColors.Primary)
-        }
-        Text("${trade.signalDate} · ${trade.scenarioType.replace('_', ' ')}", color = HalleyColors.TextSecondary, fontSize = 12.sp)
-        KeyValue("Plan: giriş / SL", "${fmt(trade.plannedEntry)} / ${fmt(trade.stopLoss)} TL")
-        KeyValue("TP1 / TP2", "${fmt(trade.takeProfit1)} / ${fmt(trade.takeProfit2)} TL")
-        trade.entryPrice?.let { KeyValue("Gerçekleşen giriş", "${fmt(it)} TL · ${trade.entryDate ?: "-"}") }
-        if (trade.netReturnPercent != null) {
-            KeyValue("Maliyet sonrası", "${fmtSigned(trade.netReturnPercent)} · R ${fmt(trade.riskMultiple)} · ${trade.outcome ?: "-"}", valueColor(trade.netReturnPercent))
-        } else if (trade.lastClose != null) {
-            KeyValue("Son kapanış", "${fmt(trade.lastClose)} TL")
-        }
-        if (trade.legsSummary.isNotBlank()) NoticeText(trade.legsSummary)
-    }
-}
-
-@Composable
-fun VirtualTradesPage(vm: HalleyViewModel) {
-    val trades by vm.paperTrades.collectAsState()
-    val events by vm.paperEvents.collectAsState()
-    var showEvents by rememberSaveable { mutableStateOf(false) }
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = pagePadding, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        item {
-            NoticeText("Sanal işlemler; taramada güncel olumlu haber ve uygun teknik plan birlikte oluştuğunda otomatik açılır. " +
-                "Gerçek emir gönderilmez. Aynı mumda hem stop hem hedef görülürse stop kabul edilir (muhafazakâr). %0,30 maliyet düşülür.")
-            Spacer(Modifier.size(6.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (showEvents) OutlinedButton(onClick = { showEvents = false }) { Text("İşlemler") }
-                else Button(onClick = { }, enabled = false) { Text("İşlemler") }
-                if (!showEvents) OutlinedButton(onClick = { showEvents = true }) { Text("Olay geçmişi (${events.size})") }
-                else Button(onClick = { }, enabled = false) { Text("Olay geçmişi") }
-            }
-        }
-        if (!showEvents) {
-            if (trades.isEmpty()) item { EmptyState("Henüz sanal işlem yok", "Haber analizi yaptıktan sonraki taramada koşulları sağlayan sinyaller burada izlenir.") }
-            items(trades, key = { "paper_${it.id}" }) { PaperTradeRow(it) }
-        } else {
-            item { NoticeText("Olaylar yalnız eklenir; geçmiş kayıtlar veritabanı düzeyinde değiştirilemez ve silinemez.") }
-            if (events.isEmpty()) item { EmptyState("Olay yok", "Sinyal, giriş, kapanış ve iptal olayları burada listelenir.") }
-            items(events, key = { "ev_${it.id}" }) { e ->
+        if (showHistory) {
+            items(transactions, key = { "tx_${it.id}" }) { t ->
                 HalleyCard {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("${e.ticker} · ${e.eventType.replace('_', ' ')}", color = HalleyColors.TextPrimary, fontWeight = FontWeight.SemiBold,
-                            fontSize = 13.sp, modifier = Modifier.weight(1f))
-                        Text(e.eventDate, color = HalleyColors.TextMuted, fontSize = 11.sp)
+                        Text("${t.date} · ${t.ticker}", color = HalleyColors.TextPrimary, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                        Pill(if (t.type == PortfolioCalc.BUY) "Alış" else "Satış", if (t.type == PortfolioCalc.BUY) HalleyColors.Positive else HalleyColors.Negative)
                     }
-                    Text("Durum: ${e.status}" + (e.netReturnPercent?.let { " · net ${fmtSigned(it)}" } ?: ""), color = valueColor(e.netReturnPercent), fontSize = 12.sp)
-                    if (e.detail.isNotBlank()) NoticeText(e.detail)
-                    NoticeText("Kayıt: ${fmtDateTime(e.createdAtMillis)}")
+                    Text("${fmtQty(t.quantity)} adet × ${fmt(t.price)} TL" +
+                        (t.stopLoss?.let { " · stop ${fmt(it)}" } ?: "") + (t.target?.let { " · hedef ${fmt(it)}" } ?: ""),
+                        color = HalleyColors.TextSecondary, fontSize = 12.sp)
+                    if (t.note.isNotBlank()) NoticeText(t.note)
+                    TextButton(onClick = { confirmDelete = t }) { Text("Sil", color = HalleyColors.Negative) }
                 }
             }
         }
+        item { NoticeText("Uyarılar teknik kurallara ve ücretsiz haber analizine dayanır; bilgi amaçlıdır, yatırım tavsiyesi değildir. Uygulama emir göndermez.") }
     }
-}
 
-@Composable
-fun SegmentTable(title: String, rows: List<SegmentPerformance>) {
-    if (rows.isEmpty()) return
-    SectionTitle(title)
-    HalleyCard {
-        rows.forEachIndexed { index, row ->
-            if (index > 0) HorizontalDivider(color = HalleyColors.SurfaceHigh)
-            Text(row.label, color = HalleyColors.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text("${row.closedCount} işlem · kazanma ${fmt(row.winRatePercent, 0, "%")} · ort. ${fmtSigned(row.averageNetPercent)} · " +
-                "beklenti ${fmt(row.expectancyR)}R · KF ${row.profitFactor?.let { fmt(it) } ?: "-"}",
-                color = HalleyColors.TextSecondary, fontSize = 11.sp)
+    dialog?.let { (type, preset) ->
+        TransactionDialog(type, preset, onDismiss = { dialog = null }) { ticker, qty, price, date, stop, target, note ->
+            vm.addTransaction(ticker, type, qty, price, date, stop, target, note)
+            dialog = null
         }
     }
+    confirmDelete?.let { t ->
+        AlertDialog(
+            onDismissRequest = { confirmDelete = null },
+            title = { Text("Kayıt silinsin mi?") },
+            text = { Text("${t.date} ${t.ticker} ${if (t.type == PortfolioCalc.BUY) "alış" else "satış"} kaydı kalıcı olarak silinecek; pozisyon yeniden hesaplanır.") },
+            confirmButton = { TextButton(onClick = { vm.deleteTransaction(t.id); confirmDelete = null }) { Text("Sil", color = HalleyColors.Negative) } },
+            dismissButton = { TextButton(onClick = { confirmDelete = null }) { Text("Vazgeç") } }
+        )
+    }
 }
 
 @Composable
-fun PerformancePage(vm: HalleyViewModel) {
-    val p by vm.performance.collectAsState()
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = pagePadding, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        item {
-            HalleyCard(container = if (p.smallSample) HalleyColors.Warning.copy(alpha = 0.10f) else HalleyColors.Surface) {
-                Text(p.sampleLabel, color = if (p.smallSample) HalleyColors.Warning else HalleyColors.TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                NoticeText("Sanal işlem sonuçları geçmiş mumlardan yaklaşık hesaplanır. Geçmiş performans gelecekteki getirinin garantisi değildir.")
+fun HoldingCard(a: PortfolioAdvice, onOpen: () -> Unit, onBuy: () -> Unit, onSell: () -> Unit) {
+    val p = a.position
+    HalleyCard(onClick = onOpen) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.weight(1f)) {
+                Text(p.ticker, color = HalleyColors.TextPrimary, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                Text("${fmtQty(p.quantity)} adet · ort. maliyet ${fmt(p.averageCost)} TL", color = HalleyColors.TextMuted, fontSize = 11.sp)
             }
+            Pill(a.action.label, actionColor(a.action))
         }
-        item {
-            StatRow(
-                Triple("Kapanan", "${p.closedCount}", HalleyColors.TextPrimary),
-                Triple("Kazanma", fmt(p.winRatePercent, 1, "%"), HalleyColors.TextPrimary),
-                Triple("Kâr faktörü", p.profitFactorLabel, HalleyColors.TextPrimary)
-            )
-            Spacer(Modifier.size(8.dp))
-            StatRow(
-                Triple("Ort. net", fmtSigned(p.averageNetPercent), valueColor(p.averageNetPercent)),
-                Triple("Beklenti", p.expectancyR?.let { fmt(it) + "R" } ?: "-", valueColor(p.expectancyR)),
-                Triple("Maks. düşüş", fmt(p.maxDrawdownPercent, 1, "%"), HalleyColors.Negative)
-            )
+        a.price?.let { price ->
+            KeyValue("Fiyat", fmt(price) + " TL" + if (a.priceIsLive) " (anlık, gecikmeli)" else " (son kapanış)")
+            KeyValue("Kâr / zarar", fmtTl((price - p.averageCost) * p.quantity) + " (" + fmtSigned(a.profitPercent, 1) + ")",
+                valueColor(a.profitPercent))
         }
-        item {
-            HalleyCard {
-                KeyValue("Kazanan / kaybeden", "${p.winners} / ${p.losers}")
-                KeyValue("Ortalama kazanç", fmtSigned(p.averageWinPercent), HalleyColors.Positive)
-                KeyValue("Ortalama kayıp", fmtSigned(p.averageLossPercent), HalleyColors.Negative)
-                KeyValue("İşlem başı beklenen net", fmtSigned(p.expectancyPercent), valueColor(p.expectancyPercent))
-                KeyValue("Açık / bekleyen / iptal", "${p.openCount} / ${p.pendingCount} / ${p.cancelledCount}")
-                NoticeText("Maks. düşüş: kapanış sırasına göre bileşik sanal sermaye eğrisinin zirveden en büyük geri çekilmesi.")
-            }
-        }
-        item {
-            SegmentTable("Senaryoya göre", p.byScenario.map {
-                SegmentPerformance(it.scenario.replace('_', ' '), it.closedCount, it.winRatePercent, it.averageNetPercent, it.expectancyR, null)
-            })
-        }
-        item { SegmentTable("Piyasa rejimine göre (sinyal anı)", p.byRegime) }
-        item { SegmentTable("Strateji sürümüne göre", p.byStrategy) }
-    }
-}
-
-@Composable
-fun JournalPage(vm: HalleyViewModel) {
-    val journal by vm.journal.collectAsState()
-    var showAdd by remember { mutableStateOf(false) }
-    var closingId by remember { mutableStateOf<Long?>(null) }
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = pagePadding, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        item {
-            NoticeText("Gerçek işlemlerini burada elle takip edebilirsin. Halley aracı kurumla bağlantı kurmaz ve emir göndermez.")
-            Spacer(Modifier.size(6.dp))
-            Button(onClick = { showAdd = true }, modifier = Modifier.fillMaxWidth()) { Text("İşlem ekle") }
-        }
-        if (journal.isEmpty()) item { EmptyState("Günlük boş", "Eklediğin işlemler burada listelenir.") }
-        items(journal, key = { "j_${it.id}" }) { t ->
-            HalleyCard {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(t.ticker, color = HalleyColors.TextPrimary, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                    Pill(if (t.exitPrice == null) "Açık" else "Kapandı", if (t.exitPrice == null) HalleyColors.Primary else HalleyColors.TextSecondary)
-                }
-                KeyValue("Giriş", "${fmt(t.entryPrice)} TL × ${fmt(t.quantity, 0)} · ${t.entryDate}")
-                if (t.stopLoss != null || t.takeProfit != null) KeyValue("SL / TP", "${fmt(t.stopLoss)} / ${fmt(t.takeProfit)} TL")
-                val exit = t.exitPrice
-                if (exit != null) {
-                    val pnl = (exit - t.entryPrice) * t.quantity
-                    KeyValue("Çıkış", "${fmt(exit)} TL · ${t.exitDate ?: "-"}")
-                    KeyValue("Maliyet öncesi K/Z", "${fmt(pnl)} TL (${fmtSigned((exit / t.entryPrice - 1) * 100)})", valueColor(pnl))
-                } else {
-                    OutlinedButton(onClick = { closingId = t.id }) { Text("İşlemi kapat") }
-                }
-                if (t.notes.isNotBlank()) NoticeText(t.notes)
-            }
-        }
-    }
-    if (showAdd) AddJournalDialog(onDismiss = { showAdd = false }) { ticker, entry, qty, sl, tp, notes ->
-        vm.addJournal(ticker, entry, qty, sl, tp, notes)
-        showAdd = false
-    }
-    closingId?.let { id ->
-        CloseJournalDialog(onDismiss = { closingId = null }) { exit ->
-            vm.closeJournal(id, exit)
-            closingId = null
+        a.stopLevel?.let { KeyValue("Stop", fmt(it) + " TL" + if (p.stopLoss == null) " (teknik)" else "", HalleyColors.Negative) }
+        p.target?.let { KeyValue("Hedef", fmt(it) + " TL", HalleyColors.Positive) }
+        KeyValue("Haber", a.newsTone.label, toneColor(a.newsTone))
+        Text(a.reason, color = actionColor(a.action), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        if (p.realizedPnl != 0.0) NoticeText("Gerçekleşen kâr/zarar: ${fmtTl(p.realizedPnl)}")
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = onBuy, modifier = Modifier.weight(1f)) { Text("Ekleme yap") }
+            OutlinedButton(onClick = onSell, modifier = Modifier.weight(1f)) { Text("Satış gir") }
         }
     }
 }
 
-fun parsePrice(text: String): Double? = text.trim().replace(",", ".").toDoubleOrNull()?.takeIf { it.isFinite() && it > 0.0 }
+/** Lenient decimal input: accepts "12,5" and "12.5". */
+private fun parsePrice(text: String): Double? = text.trim().replace(",", ".").toDoubleOrNull()?.takeIf { it.isFinite() && it > 0 }
 
 @Composable
-fun AddJournalDialog(onDismiss: () -> Unit, onSave: (String, Double, Double, Double?, Double?, String) -> Unit) {
-    var ticker by remember { mutableStateOf("") }
-    var entry by remember { mutableStateOf("") }
+fun TransactionDialog(
+    type: String,
+    presetTicker: String?,
+    onDismiss: () -> Unit,
+    onSave: (String, Double, Double, String, Double?, Double?, String) -> Unit
+) {
+    val today = LocalDate.now(ZoneId.of("Europe/Istanbul")).toString()
+    var ticker by remember { mutableStateOf(presetTicker.orEmpty()) }
     var qty by remember { mutableStateOf("") }
-    var sl by remember { mutableStateOf("") }
-    var tp by remember { mutableStateOf("") }
-    var notes by remember { mutableStateOf("") }
+    var price by remember { mutableStateOf("") }
+    var date by remember { mutableStateOf(today) }
+    var stop by remember { mutableStateOf("") }
+    var target by remember { mutableStateOf("") }
+    var note by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
+    val buy = type == PortfolioCalc.BUY
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("İşlem günlüğüne kayıt") },
+        title = { Text(if (buy) "Alış ekle" else "Satış gir") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                OutlinedTextField(ticker, { ticker = it.uppercase().filter { c -> c.isLetterOrDigit() }.take(6) }, label = { Text("Hisse kodu") }, singleLine = true)
-                OutlinedTextField(entry, { entry = it }, label = { Text("Giriş fiyatı (TL)") }, singleLine = true)
+                OutlinedTextField(ticker, { ticker = it.uppercase().filter { c -> c.isLetterOrDigit() }.take(6) },
+                    label = { Text("Hisse kodu") }, singleLine = true, enabled = presetTicker == null)
                 OutlinedTextField(qty, { qty = it }, label = { Text("Adet") }, singleLine = true)
-                OutlinedTextField(sl, { sl = it }, label = { Text("Zarar durdur (isteğe bağlı)") }, singleLine = true)
-                OutlinedTextField(tp, { tp = it }, label = { Text("Hedef (isteğe bağlı)") }, singleLine = true)
-                OutlinedTextField(notes, { notes = it.take(500) }, label = { Text("Not") }, maxLines = 3)
+                OutlinedTextField(price, { price = it }, label = { Text(if (buy) "Alış fiyatı (TL)" else "Satış fiyatı (TL)") }, singleLine = true)
+                OutlinedTextField(date, { date = it.take(10) }, label = { Text("Tarih (YYYY-AA-GG)") }, singleLine = true)
+                if (buy) {
+                    OutlinedTextField(stop, { stop = it }, label = { Text("Stop (isteğe bağlı)") }, singleLine = true)
+                    OutlinedTextField(target, { target = it }, label = { Text("Hedef (isteğe bağlı)") }, singleLine = true)
+                }
+                OutlinedTextField(note, { note = it }, label = { Text("Not (isteğe bağlı)") })
                 error?.let { Text(it, color = HalleyColors.Negative, fontSize = 12.sp) }
             }
         },
         confirmButton = {
             TextButton(onClick = {
-                val e = parsePrice(entry)
                 val q = parsePrice(qty)
-                val s = if (sl.isBlank()) null else parsePrice(sl)
-                val t = if (tp.isBlank()) null else parsePrice(tp)
+                val pr = parsePrice(price)
+                val d = runCatching { LocalDate.parse(date.trim()) }.getOrNull()
+                val st = stop.takeIf { it.isNotBlank() }?.let(::parsePrice)
+                val tg = target.takeIf { it.isNotBlank() }?.let(::parsePrice)
                 error = when {
-                    ticker.length < 3 -> "Geçerli bir hisse kodu gir."
-                    e == null || q == null -> "Pozitif giriş fiyatı ve adet gir."
-                    sl.isNotBlank() && s == null -> "Zarar durdur pozitif bir sayı olmalı."
-                    tp.isNotBlank() && t == null -> "Hedef pozitif bir sayı olmalı."
-                    s != null && s >= e -> "Zarar durdur giriş fiyatının altında olmalı."
-                    t != null && t <= e -> "Hedef giriş fiyatının üstünde olmalı."
+                    ticker.length < 3 -> "Hisse kodu en az 3 karakter olmalı."
+                    q == null -> "Adet pozitif bir sayı olmalı."
+                    pr == null -> "Fiyat pozitif bir sayı olmalı."
+                    d == null || d.isAfter(LocalDate.parse(today)) -> "Tarih YYYY-AA-GG biçiminde ve bugünden ileri olmamalı."
+                    stop.isNotBlank() && (st == null || st >= pr!!) -> "Stop, alış fiyatının altında bir sayı olmalı."
+                    target.isNotBlank() && (tg == null || tg <= pr!!) -> "Hedef, alış fiyatının üstünde bir sayı olmalı."
                     else -> null
                 }
-                if (error == null) onSave(ticker, e!!, q!!, s, t, notes)
+                if (error == null) onSave(ticker, q!!, pr!!, d.toString(), st, tg, note)
             }) { Text("Kaydet") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("İptal") } }
-    )
-}
-
-@Composable
-fun CloseJournalDialog(onDismiss: () -> Unit, onSave: (Double) -> Unit) {
-    var exit by remember { mutableStateOf("") }
-    var error by remember { mutableStateOf<String?>(null) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("İşlemi kapat") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                OutlinedTextField(exit, { exit = it }, label = { Text("Çıkış fiyatı (TL)") }, singleLine = true)
-                error?.let { Text(it, color = HalleyColors.Negative, fontSize = 12.sp) }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = {
-                val value = parsePrice(exit)
-                if (value == null) error = "Pozitif bir çıkış fiyatı gir." else onSave(value)
-            }) { Text("Kapat ve kaydet") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("İptal") } }
     )

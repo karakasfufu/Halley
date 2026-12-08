@@ -21,16 +21,4 @@ class SecurityAndBudgetTest {
         assertTrue(UserMessages.forException(RateLimitedException("429")).contains("istek sınırı"))
     }
 
-    @Test
-    fun budgetRuleStopsBeforeExceedingMonthlyLimit() {
-        assertTrue(AiBudget.canAfford(spentUsd = 1.0, nextWorstCaseUsd = 0.01, budgetUsd = 10.0))
-        assertFalse(AiBudget.canAfford(spentUsd = 9.995, nextWorstCaseUsd = 0.01, budgetUsd = 10.0))
-        assertFalse(AiBudget.canAfford(spentUsd = 0.0, nextWorstCaseUsd = 0.001, budgetUsd = 0.0))
-    }
-
-    @Test
-    fun costEstimatesUseConfiguredPrices() {
-        assertEquals(0.25 + 2.0, OpenAiNewsAnalyzer.estimateUsd(1_000_000, 1_000_000), 1e-9)
-        assertTrue(OpenAiNewsAnalyzer.worstCaseUsd(3000) > OpenAiNewsAnalyzer.estimateUsd(0, OpenAiNewsAnalyzer.MAX_OUTPUT_TOKENS) - 1e-12)
-    }
 }

@@ -185,57 +185,30 @@ class ScanEngineTest {
         assertEquals("kirilim_teyitli", pick.scenarioType)
         assertTrue(pick.stopLoss < pick.entry && pick.entry <= pick.maxEntry && pick.maxEntry < pick.takeProfit1)
         assertTrue(pick.riskReward1 >= 2.0 - 1e-9)
-        val trade = db.paperTradeDao().allHistory().single()
-        assertEquals(pick.paperTradeId, trade.id)
-        assertEquals(PredictionSnapshotFactory.READY_TECH_VERSION, db.predictionSnapshotDao().forTrade(trade.id)!!.strategyVersion)
-        // Re-running the same session replaces the list instead of duplicating picks or trades.
+        assertNull(pick.paperTradeId)
+        // Re-running the same session replaces the list instead of duplicating picks.
         runToEnd(engine(FakePrices(mapOf("AAAA" to bars, "XU100" to benchmark)), FakeInputs(universe("AAAA"))))
         assertEquals(1, db.readyPickDao().forDay(sessionDay.toString()).size)
-        assertEquals(1, db.paperTradeDao().allHistory().size)
     }
 
     @Test
-    fun staleDataNeverCreatesASignalEvenWithFreshPositiveNews() = runBlocking {
+    fun staleDataNeverCreatesAPickEvenWithFreshPositiveNews() = runBlocking {
         val staleEnd = LocalDate.parse("2026-11-18")
         val data = mapOf("AAAA" to risingBars(staleEnd), "XU100" to risingBars(sessionDay, 300))
         seedPositiveNews("AAAA", now - TimeUnit.HOURS.toMillis(5))
         val run = runToEnd(engine(FakePrices(data), FakeInputs(universe("AAAA"))))
         assertEquals(1, run.staleCount)
-        assertEquals(0, run.signalCount)
-        assertTrue(db.paperTradeDao().allHistory().isEmpty())
+        assertTrue(db.readyPickDao().forDay(sessionDay.toString()).isEmpty())
     }
 
     @Test
-    fun oldNewsAnalysedTodayDoesNotCreateASignal() = runBlocking {
+    fun oldNewsAnalysedTodayDoesNotCreateANewsPick() = runBlocking {
         val data = mapOf("AAAA" to risingBars(sessionDay), "XU100" to risingBars(sessionDay, 300))
         seedPositiveNews("AAAA", now - TimeUnit.DAYS.toMillis(10))
         val run = runToEnd(engine(FakePrices(data), FakeInputs(universe("AAAA"))))
-        assertEquals(0, run.signalCount)
-        // A technical-only ready pick ("_hazir") may still appear; no NEWS signal may.
-        assertTrue(db.paperTradeDao().allHistory().none { !it.id.endsWith("_hazir") })
+        assertTrue(run.message, run.finishedAtMillis != null)
+        // A technical-only ready pick may still appear; no NEWS pick may.
         assertTrue(db.readyPickDao().forDay(sessionDay.toString()).none { it.source == ReadyOpportunities.SOURCE_NEWS })
-    }
-
-    @Test
-    fun freshDataAndFreshNewsCreateSignalWithImmutableEvidence() = runBlocking {
-        val bars = risingBars(sessionDay)
-        val analysis = TechnicalAnalysis.analyze("AAAA", bars, risingBars(sessionDay, 300), sessionDay)!!
-        val plan = TradePlanEngine.create(analysis, TradeNewsContext(score = 4.0, direction = 1, confidence = 0.9))
-        assumeTrue("fixture has no usable scenario", plan.available && plan.bestScenario != null)
-        val data = mapOf("AAAA" to bars, "XU100" to risingBars(sessionDay, 300))
-        seedPositiveNews("AAAA", now - TimeUnit.HOURS.toMillis(5))
-        val run = runToEnd(engine(FakePrices(data), FakeInputs(universe("AAAA"))))
-        assertEquals(1, run.signalCount)
-        val trade = db.paperTradeDao().allHistory().single()
-        val snapshot = db.predictionSnapshotDao().forTrade(trade.id)
-        assertNotNull(snapshot)
-        assertEquals(PredictionSnapshotFactory.STRATEGY_VERSION, snapshot!!.strategyVersion)
-        assertTrue(snapshot.newsJson.contains("publishedAtMillis"))
-        assertEquals("sinyal_olustu", db.paperTradeEventDao().forTrade(trade.id).first().eventType)
-        // Re-running the same day does not duplicate the signal.
-        val again = runToEnd(engine(FakePrices(data), FakeInputs(universe("AAAA"))))
-        assertEquals(0, again.signalCount)
-        assertEquals(1, db.paperTradeDao().allHistory().size)
     }
 
     @Test

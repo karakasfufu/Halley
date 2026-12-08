@@ -43,20 +43,4 @@ class ParsingAndReportTest {
         assertTrue(items[0].summary.contains("Detay"))
     }
 
-    @Test
-    fun performanceIsSegmentedByRegimeAndStrategyFromEvidence() {
-        fun trade(id: String, net: Double) = PaperTradeEntity(id, "T", "2026-11-01", "otomatik", "kirilim", 100.0, null, 95.0, 110.0, 120.0, 10,
-            null, null, "kapandı", "2026-11-02", 100.0, "2026-11-0${id.last()}", if (net > 0) "TP2" else "SL", "", net + 0.3, net, net / 5, net > 0, null, "", 1, 1)
-        fun evidence(id: String, trend: String?) = PredictionSnapshotEntity(id, "T", "2026-11-01", 1, "halley-android-tradeplan-v2", "2026-11-01",
-            null, null, null, 100.0, 1, "{}", if (trend == null) """{"available":false}""" else """{"trend":"$trend"}""", "n", "{}", "{}", "test", 1)
-        val trades = listOf(trade("a1", 6.0), trade("a2", -3.0), trade("a3", 4.0))
-        val report = PaperTradePerformanceReport.calculate(trades, mapOf(
-            "a1" to evidence("a1", "yükseliş"), "a2" to evidence("a2", "düşüş"), "a3" to evidence("a3", null)))
-        assertEquals(setOf("yükseliş", "düşüş", "rejim hesaplanmamıştı"), report.byRegime.map { it.label }.toSet())
-        assertEquals("halley-android-tradeplan-v2", report.byStrategy.single().label)
-        assertEquals(5.0, report.averageWinPercent!!, 1e-9)
-        assertEquals(-3.0, report.averageLossPercent!!, 1e-9)
-        assertEquals(report.averageNetPercent!!, report.expectancyPercent!!, 1e-9)
-        assertTrue(report.smallSample)
-    }
 }

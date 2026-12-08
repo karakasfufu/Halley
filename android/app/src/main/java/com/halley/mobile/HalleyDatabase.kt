@@ -55,21 +55,6 @@ data class TechnicalSnapshotEntity(
     @ColumnInfo(defaultValue = "''") val notes: String
 )
 
-@Entity(tableName = "trade_journal")
-data class TradeJournalEntity(
-    @androidx.room.PrimaryKey(autoGenerate = true) val id: Long = 0,
-    val ticker: String,
-    val entryPrice: Double,
-    val quantity: Double,
-    val entryDate: String,
-    val stopLoss: Double?,
-    val takeProfit: Double?,
-    val exitPrice: Double?,
-    val exitDate: String?,
-    val notes: String,
-    val createdAtMillis: Long
-)
-
 @Entity(tableName = "news_analyses")
 data class NewsAnalysisEntity(
     @androidx.room.PrimaryKey val id: String,
@@ -86,7 +71,7 @@ data class NewsAnalysisEntity(
     val outputTokens: Int,
     val estimatedUsd: Double,
     val analyzedAtMillis: Long,
-    /** "openai" (user-triggered AI) or "kural" (free keyword analysis, [KeywordNewsAnalyzer]). */
+    /** "kural" (free keyword analysis, [KeywordNewsAnalyzer]); "openai" only on rows from versions ≤ 0.4 (AI removed). */
     @ColumnInfo(defaultValue = "openai") val method: String = "openai"
 )
 
@@ -126,74 +111,6 @@ data class MarketRegimeEntity(
     val calculatedAtMillis: Long
 )
 
-@Entity(tableName = "paper_trades")
-data class PaperTradeEntity(
-    @androidx.room.PrimaryKey val id: String,
-    val ticker: String,
-    val signalDate: String,
-    val source: String,
-    val scenarioType: String,
-    val plannedEntry: Double,
-    val breakoutAlarm: Double?,
-    val stopLoss: Double,
-    val takeProfit1: Double,
-    val takeProfit2: Double,
-    val validityBars: Int,
-    val realEntryDate: String?,
-    val realEntryPrice: Double?,
-    val status: String,
-    val entryDate: String?,
-    val entryPrice: Double?,
-    val exitDate: String?,
-    val outcome: String?,
-    val legsSummary: String,
-    val grossReturnPercent: Double?,
-    val netReturnPercent: Double?,
-    val riskMultiple: Double?,
-    val tp1Reached: Boolean,
-    val lastClose: Double?,
-    val eventsSummary: String,
-    val createdAtMillis: Long,
-    val updatedAtMillis: Long
-)
-
-@Entity(tableName = "paper_trade_events", indices = [Index(value = ["tradeId"]), Index(value = ["createdAtMillis"])])
-data class PaperTradeEventEntity(
-    @androidx.room.PrimaryKey val id: String,
-    val tradeId: String,
-    val ticker: String,
-    val eventDate: String,
-    val eventType: String,
-    val status: String,
-    val entryPrice: Double?,
-    val netReturnPercent: Double?,
-    val outcome: String?,
-    val detail: String,
-    val createdAtMillis: Long
-)
-
-
-@Entity(tableName = "prediction_snapshots", indices = [Index(value = ["ticker", "signalDate"])])
-data class PredictionSnapshotEntity(
-    @androidx.room.PrimaryKey val tradeId: String,
-    val ticker: String,
-    val signalDate: String,
-    val capturedAtMillis: Long,
-    val strategyVersion: String,
-    val priceDate: String,
-    val priceOpen: Double?,
-    val priceHigh: Double?,
-    val priceLow: Double?,
-    val priceClose: Double,
-    val priceVolume: Long,
-    val technicalJson: String,
-    val regimeJson: String,
-    val newsAnalysisId: String,
-    val newsJson: String,
-    val planJson: String,
-    val dataSource: String,
-    val dataFetchedAtMillis: Long
-)
 
 @Entity(tableName = "scan_runs", indices = [Index(value = ["startedAtMillis"])])
 data class ScanRunEntity(
@@ -278,6 +195,68 @@ data class NoPriceTickerEntity(
     val markedAtMillis: Long
 )
 
+/** One manual buy or sell entered by the user. Positions are derived from these rows. */
+@Entity(tableName = "portfolio_transactions", indices = [Index(value = ["ticker"])])
+data class PortfolioTransactionEntity(
+    @androidx.room.PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val ticker: String,
+    /** [PortfolioCalc.BUY] or [PortfolioCalc.SELL]. */
+    val type: String,
+    val quantity: Double,
+    val price: Double,
+    val date: String,
+    val stopLoss: Double?,
+    val target: Double?,
+    val note: String,
+    val createdAtMillis: Long
+)
+
+/** In-app notification history. [id] is a de-duplication key: the same event is never notified twice. */
+@Entity(tableName = "notification_log", indices = [Index(value = ["createdAtMillis"])])
+data class NotificationLogEntity(
+    @androidx.room.PrimaryKey val id: String,
+    val createdAtMillis: Long,
+    /** "firsat", "portfoy" or "tarama". */
+    val kind: String,
+    val ticker: String?,
+    val title: String,
+    val body: String
+)
+
+@Dao
+interface PortfolioDao {
+    @Insert
+    suspend fun insert(row: PortfolioTransactionEntity): Long
+
+    @Query("DELETE FROM portfolio_transactions WHERE id = :id")
+    suspend fun delete(id: Long)
+
+    @Query("SELECT * FROM portfolio_transactions ORDER BY date ASC, id ASC")
+    suspend fun all(): List<PortfolioTransactionEntity>
+
+    @Query("SELECT * FROM portfolio_transactions ORDER BY date DESC, id DESC")
+    fun observeAll(): Flow<List<PortfolioTransactionEntity>>
+}
+
+@Dao
+interface NotificationLogDao {
+    /** Returns -1 when the key already exists (event already notified). */
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insert(row: NotificationLogEntity): Long
+
+    @Query("SELECT * FROM notification_log ORDER BY createdAtMillis DESC LIMIT :limit")
+    fun observeLatest(limit: Int = 300): Flow<List<NotificationLogEntity>>
+
+    @Query("SELECT * FROM notification_log ORDER BY createdAtMillis DESC LIMIT :limit")
+    suspend fun latest(limit: Int = 300): List<NotificationLogEntity>
+
+    @Query("DELETE FROM notification_log WHERE createdAtMillis < :cutoff")
+    suspend fun deleteOlderThan(cutoff: Long)
+
+    @Query("DELETE FROM notification_log")
+    suspend fun clear()
+}
+
 @Dao
 abstract class ReadyPickDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -360,81 +339,6 @@ interface AppEventDao {
 }
 
 @Dao
-interface PredictionSnapshotDao {
-    @Insert(onConflict = OnConflictStrategy.IGNORE)
-    suspend fun append(snapshot: PredictionSnapshotEntity)
-
-    @Query("SELECT * FROM prediction_snapshots WHERE tradeId = :tradeId LIMIT 1")
-    suspend fun forTrade(tradeId: String): PredictionSnapshotEntity?
-
-    @Query("SELECT * FROM prediction_snapshots ORDER BY capturedAtMillis DESC LIMIT :limit")
-    suspend fun latest(limit: Int = 100): List<PredictionSnapshotEntity>
-
-    @Query("SELECT COUNT(*) FROM prediction_snapshots")
-    suspend fun count(): Int
-
-    @Query("SELECT * FROM prediction_snapshots")
-    suspend fun all(): List<PredictionSnapshotEntity>
-
-    @Query("SELECT * FROM prediction_snapshots ORDER BY capturedAtMillis DESC")
-    fun observeAll(): Flow<List<PredictionSnapshotEntity>>
-}
-
-@Dao
-interface PaperTradeEventDao {
-    @Insert(onConflict = OnConflictStrategy.IGNORE)
-    suspend fun append(event: PaperTradeEventEntity)
-
-    @Query("SELECT * FROM paper_trade_events ORDER BY createdAtMillis DESC LIMIT :limit")
-    suspend fun latest(limit: Int = 500): List<PaperTradeEventEntity>
-
-    @Query("SELECT * FROM paper_trade_events WHERE tradeId = :tradeId ORDER BY createdAtMillis ASC")
-    suspend fun forTrade(tradeId: String): List<PaperTradeEventEntity>
-
-    @Query("SELECT * FROM paper_trade_events ORDER BY createdAtMillis DESC LIMIT :limit")
-    fun observeLatest(limit: Int = 200): Flow<List<PaperTradeEventEntity>>
-
-    @Query("SELECT COUNT(*) FROM paper_trade_events")
-    suspend fun count(): Int
-}
-
-@Dao
-interface PaperTradeDao {
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun upsert(row: PaperTradeEntity)
-
-    @Query("SELECT * FROM paper_trades ORDER BY createdAtMillis DESC LIMIT :limit")
-    suspend fun latest(limit: Int = 100): List<PaperTradeEntity>
-
-    @Query("SELECT * FROM paper_trades ORDER BY createdAtMillis DESC")
-    suspend fun allHistory(): List<PaperTradeEntity>
-
-    @Query("SELECT * FROM paper_trades ORDER BY createdAtMillis DESC")
-    fun observeAll(): Flow<List<PaperTradeEntity>>
-
-    @Query("SELECT * FROM paper_trades WHERE (ticker = :ticker AND status LIKE 'açık%') OR (ticker = :ticker AND status = 'bekliyor') ORDER BY createdAtMillis DESC")
-    suspend fun openForTicker(ticker: String): List<PaperTradeEntity>
-
-    @Query("SELECT id FROM paper_trades WHERE id = :id LIMIT 1")
-    suspend fun findId(id: String): String?
-}
-
-@Dao
-interface TradeJournalDao {
-    @Insert
-    suspend fun insert(row: TradeJournalEntity): Long
-
-    @Query("SELECT * FROM trade_journal ORDER BY createdAtMillis DESC")
-    suspend fun all(): List<TradeJournalEntity>
-
-    @Query("SELECT * FROM trade_journal ORDER BY createdAtMillis DESC")
-    fun observeAll(): Flow<List<TradeJournalEntity>>
-
-    @Query("UPDATE trade_journal SET exitPrice = :exitPrice, exitDate = :exitDate WHERE id = :id AND exitPrice IS NULL")
-    suspend fun close(id: Long, exitPrice: Double, exitDate: String): Int
-}
-
-@Dao
 interface NewsAnalysisDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAll(rows: List<NewsAnalysisEntity>)
@@ -447,10 +351,6 @@ interface NewsAnalysisDao {
 
     @Query("SELECT id FROM news_analyses")
     suspend fun existingIds(): List<String>
-
-    /** Ids already analysed by the AI; keyword rows may still be upgraded by a later AI analysis. */
-    @Query("SELECT id FROM news_analyses WHERE method = 'openai'")
-    suspend fun aiAnalysedIds(): List<String>
 
     @Query("SELECT na.* FROM news_analyses na LEFT JOIN market_news mn ON mn.id = na.newsId WHERE na.ticker = :ticker ORDER BY mn.publishedAtMillis DESC, na.analyzedAtMillis DESC LIMIT :limit")
     suspend fun latestForTicker(ticker: String, limit: Int = 10): List<NewsAnalysisEntity>
@@ -574,8 +474,8 @@ interface TechnicalSnapshotDao {
 }
 
 @Database(
-    entities = [DailyPriceEntity::class, TechnicalSnapshotEntity::class, MarketRegimeEntity::class, TrackedTickerEntity::class, NewsItemEntity::class, NewsAnalysisEntity::class, TradeJournalEntity::class, PaperTradeEntity::class, PaperTradeEventEntity::class, PredictionSnapshotEntity::class, ScanRunEntity::class, AppEventEntity::class, ReadyPickEntity::class, NoPriceTickerEntity::class],
-    version = 14,
+    entities = [DailyPriceEntity::class, TechnicalSnapshotEntity::class, MarketRegimeEntity::class, TrackedTickerEntity::class, NewsItemEntity::class, NewsAnalysisEntity::class, ScanRunEntity::class, AppEventEntity::class, ReadyPickEntity::class, NoPriceTickerEntity::class, PortfolioTransactionEntity::class, NotificationLogEntity::class],
+    version = 15,
     exportSchema = false
 )
 abstract class HalleyDatabase : RoomDatabase() {
@@ -585,14 +485,12 @@ abstract class HalleyDatabase : RoomDatabase() {
     abstract fun trackedTickerDao(): TrackedTickerDao
     abstract fun newsDao(): NewsDao
     abstract fun newsAnalysisDao(): NewsAnalysisDao
-    abstract fun tradeJournalDao(): TradeJournalDao
-    abstract fun paperTradeDao(): PaperTradeDao
-    abstract fun paperTradeEventDao(): PaperTradeEventDao
-    abstract fun predictionSnapshotDao(): PredictionSnapshotDao
     abstract fun scanRunDao(): ScanRunDao
     abstract fun appEventDao(): AppEventDao
     abstract fun readyPickDao(): ReadyPickDao
     abstract fun noPriceTickerDao(): NoPriceTickerDao
+    abstract fun portfolioDao(): PortfolioDao
+    abstract fun notificationLogDao(): NotificationLogDao
 
     companion object {
         @Volatile private var INSTANCE: HalleyDatabase? = null
@@ -877,15 +775,43 @@ abstract class HalleyDatabase : RoomDatabase() {
             }
         }
 
+        internal val MIGRATION_14_15 = object : Migration(14, 15) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("""CREATE TABLE IF NOT EXISTS portfolio_transactions (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    ticker TEXT NOT NULL,
+                    type TEXT NOT NULL,
+                    quantity REAL NOT NULL,
+                    price REAL NOT NULL,
+                    date TEXT NOT NULL,
+                    stopLoss REAL,
+                    target REAL,
+                    note TEXT NOT NULL,
+                    createdAtMillis INTEGER NOT NULL
+                )""")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_portfolio_transactions_ticker ON portfolio_transactions(ticker)")
+                db.execSQL("""CREATE TABLE IF NOT EXISTS notification_log (
+                    id TEXT NOT NULL PRIMARY KEY,
+                    createdAtMillis INTEGER NOT NULL,
+                    kind TEXT NOT NULL,
+                    ticker TEXT,
+                    title TEXT NOT NULL,
+                    body TEXT NOT NULL
+                )""")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_notification_log_createdAtMillis ON notification_log(createdAtMillis)")
+            }
+        }
+
         val ALL_MIGRATIONS: Array<Migration> = arrayOf(
             MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6,
             MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13,
-            MIGRATION_13_14
+            MIGRATION_13_14, MIGRATION_14_15
         )
 
         /**
-         * Prediction evidence and lifecycle events are an audit trail: SQLite itself refuses any
-         * UPDATE or DELETE on them, so no future code path can silently rewrite history.
+         * Used by the historical 11→12 migration. Virtual trading was removed in schema 15; its tables
+         * (paper_trades, paper_trade_events, prediction_snapshots, trade_journal) are left in place,
+         * untouched, so no user data is deleted.
          */
         internal fun installImmutabilityTriggers(db: SupportSQLiteDatabase) {
             listOf("prediction_snapshots", "paper_trade_events").forEach { table ->
@@ -896,12 +822,6 @@ abstract class HalleyDatabase : RoomDatabase() {
             }
         }
 
-        internal val immutabilityCallback = object : RoomDatabase.Callback() {
-            override fun onOpen(db: SupportSQLiteDatabase) {
-                installImmutabilityTriggers(db)
-            }
-        }
-
         fun build(context: Context, name: String? = DATABASE_NAME): HalleyDatabase {
             val builder = if (name == null) {
                 Room.inMemoryDatabaseBuilder(context.applicationContext, HalleyDatabase::class.java)
@@ -909,7 +829,7 @@ abstract class HalleyDatabase : RoomDatabase() {
                 Room.databaseBuilder(context.applicationContext, HalleyDatabase::class.java, name)
             }
             // No destructive fallback: a missing migration must fail loudly instead of wiping user data.
-            return builder.addMigrations(*ALL_MIGRATIONS).addCallback(immutabilityCallback).build()
+            return builder.addMigrations(*ALL_MIGRATIONS).build()
         }
 
         fun get(context: Context): HalleyDatabase =
@@ -1000,49 +920,4 @@ fun NewsAnalysisResult.toEntity(analyzedAtMillis: Long): NewsAnalysisEntity =
         estimatedUsd = estimatedUsd,
         analyzedAtMillis = analyzedAtMillis,
         method = method
-    )
-
-fun PaperTradeEntity.toRecord(): PaperTradeRecord = PaperTradeRecord(
-    ticker = ticker,
-    signalDate = signalDate,
-    source = source,
-    scenarioType = scenarioType,
-    plannedEntry = plannedEntry,
-    breakoutAlarm = breakoutAlarm,
-    stopLoss = stopLoss,
-    takeProfit1 = takeProfit1,
-    takeProfit2 = takeProfit2,
-    validityBars = validityBars,
-    realEntryDate = realEntryDate,
-    realEntryPrice = realEntryPrice
-)
-
-fun PaperTradeEntity.applyEvaluation(result: PaperTradeEvaluation, updatedAt: Long): PaperTradeEntity = copy(
-    status = result.status,
-    entryDate = result.entryDate ?: entryDate,
-    entryPrice = result.entryPrice ?: entryPrice,
-    exitDate = result.exitDate ?: exitDate,
-    outcome = result.outcome ?: outcome,
-    legsSummary = result.legs.joinToString(" · ") { "${(it.fraction * 100).toInt()}% ${it.reason}: ${"%.2f".format(java.util.Locale.US, it.price)}" },
-    grossReturnPercent = result.grossReturnPercent ?: grossReturnPercent,
-    netReturnPercent = result.netReturnPercent ?: netReturnPercent,
-    riskMultiple = result.riskMultiple ?: riskMultiple,
-    tp1Reached = result.tp1Reached || tp1Reached,
-    lastClose = result.lastClose ?: lastClose,
-    eventsSummary = result.events.joinToString(" | "),
-    updatedAtMillis = updatedAt
-)
-
-fun PaperTradeRecord.toEntity(id: String, result: PaperTradeEvaluation, now: Long): PaperTradeEntity =
-    PaperTradeEntity(
-        id = id, ticker = ticker, signalDate = signalDate, source = source,
-        scenarioType = scenarioType, plannedEntry = plannedEntry, breakoutAlarm = breakoutAlarm,
-        stopLoss = stopLoss, takeProfit1 = takeProfit1, takeProfit2 = takeProfit2,
-        validityBars = validityBars, realEntryDate = realEntryDate, realEntryPrice = realEntryPrice,
-        status = result.status, entryDate = result.entryDate, entryPrice = result.entryPrice,
-        exitDate = result.exitDate, outcome = result.outcome,
-        legsSummary = result.legs.joinToString(" · ") { "${(it.fraction * 100).toInt()}% ${it.reason}: ${"%.2f".format(java.util.Locale.US, it.price)}" },
-        grossReturnPercent = result.grossReturnPercent, netReturnPercent = result.netReturnPercent,
-        riskMultiple = result.riskMultiple, tp1Reached = result.tp1Reached, lastClose = result.lastClose,
-        eventsSummary = result.events.joinToString(" | "), createdAtMillis = now, updatedAtMillis = now
     )

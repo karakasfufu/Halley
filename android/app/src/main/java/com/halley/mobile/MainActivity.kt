@@ -16,11 +16,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
-import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.Insights
 import androidx.compose.material.icons.outlined.Newspaper
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.outlined.TravelExplore
+import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.WifiOff
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -50,9 +49,21 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        if (AppSettings(this).dailyScanEnabled) ScanScheduler.schedule(this)
+        // Only queues the next automatic scans (KEEP); opening the app never starts a scan.
+        if (AppSettings(this).autoScanEnabled) ScanScheduler.ensureScheduled(this)
         requestNotificationPermissionOnce()
-        setContent { HalleyTheme { HalleyApp() } }
+        val startTab = tabForNotification(intent?.getStringExtra(EXTRA_TAB))
+        setContent { HalleyTheme { HalleyApp(startTab = startTab) } }
+    }
+
+    companion object {
+        const val EXTRA_TAB = "halley_tab"
+
+        fun tabForNotification(kind: String?): MainTab = when (kind) {
+            NotificationCenter.KIND_PORTFOLIO -> MainTab.Portfolio
+            NotificationCenter.KIND_SCAN -> MainTab.Notifications
+            else -> MainTab.Opportunities
+        }
     }
 
     private fun requestNotificationPermissionOnce() {
@@ -66,18 +77,16 @@ class MainActivity : ComponentActivity() {
 }
 
 enum class MainTab(val label: String, val icon: ImageVector) {
-    Dashboard("Panel", Icons.Outlined.Dashboard),
-    Scan("Tarama", Icons.Outlined.TravelExplore),
-    Stocks("Hisseler", Icons.Outlined.Insights),
+    Opportunities("Fırsatlar", Icons.Outlined.Insights),
     News("Haberler", Icons.Outlined.Newspaper),
-    Portfolio("Portföy", Icons.Outlined.AccountBalanceWallet)
+    Portfolio("Portföy", Icons.Outlined.AccountBalanceWallet),
+    Notifications("Bildirimler", Icons.Outlined.Notifications)
 }
 
 @Composable
-fun HalleyApp(vm: HalleyViewModel = viewModel()) {
-    var tab by rememberSaveable { mutableStateOf(MainTab.Dashboard) }
+fun HalleyApp(vm: HalleyViewModel = viewModel(), startTab: MainTab = MainTab.Opportunities) {
+    var tab by rememberSaveable { mutableStateOf(startTab) }
     var showSettings by rememberSaveable { mutableStateOf(false) }
-    var portfolioPage by rememberSaveable { mutableStateOf(0) }
     val detail by vm.detail.collectAsState()
     val online by vm.online.collectAsState()
     val message by vm.message.collectAsState()
@@ -88,18 +97,18 @@ fun HalleyApp(vm: HalleyViewModel = viewModel()) {
         snackbar.showSnackbar(text)
         vm.consumeMessage()
     }
-    BackHandler(enabled = detail != null || showSettings || tab != MainTab.Dashboard) {
+    BackHandler(enabled = detail != null || showSettings || tab != MainTab.Opportunities) {
         when {
             detail != null -> vm.closeDetail()
             showSettings -> showSettings = false
-            else -> tab = MainTab.Dashboard
+            else -> tab = MainTab.Opportunities
         }
     }
 
     val title = when {
         detail != null -> detail!!.ticker
         showSettings -> "Ayarlar"
-        else -> if (tab == MainTab.Dashboard) "Halley" else tab.label
+        else -> if (tab == MainTab.Opportunities) "Halley" else tab.label
     }
     val showBack = detail != null || showSettings
 
@@ -155,14 +164,10 @@ fun HalleyApp(vm: HalleyViewModel = viewModel()) {
                 detail != null -> StockDetailScreen(detail!!, vm)
                 showSettings -> SettingsScreen(vm)
                 else -> when (tab) {
-                    MainTab.Dashboard -> DashboardScreen(vm, onNavigate = { tab = it }, onOpenPortfolio = { page ->
-                        portfolioPage = page
-                        tab = MainTab.Portfolio
-                    })
-                    MainTab.Scan -> ScanScreen(vm)
-                    MainTab.Stocks -> StocksScreen(vm)
+                    MainTab.Opportunities -> OpportunitiesScreen(vm)
                     MainTab.News -> NewsScreen(vm)
-                    MainTab.Portfolio -> PortfolioScreen(vm, portfolioPage) { portfolioPage = it }
+                    MainTab.Portfolio -> PortfolioScreen(vm)
+                    MainTab.Notifications -> NotificationsScreen(vm)
                 }
             }
         }

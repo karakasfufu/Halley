@@ -3,6 +3,23 @@ package com.halley.mobile
 import kotlin.math.abs
 import kotlin.math.pow
 
+/** One news/ticker analysis result, stored as [NewsAnalysisEntity]. */
+data class NewsAnalysisResult(
+    val newsId: String,
+    val ticker: String,
+    val direction: Int,
+    val impact: Int,
+    val confidence: Double,
+    val persistence: String,
+    val score: Double,
+    val reason: String,
+    val summary: String,
+    val inputTokens: Int,
+    val outputTokens: Int,
+    val estimatedUsd: Double,
+    val method: String = KeywordNewsAnalyzer.METHOD
+)
+
 /** One matched phrase of the Turkish lexicon. */
 data class KeywordHit(val label: String, val weight: Int, val inTitle: Boolean)
 

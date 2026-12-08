@@ -12,10 +12,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -28,7 +26,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.util.Locale
@@ -97,7 +94,7 @@ fun StockDetailScreen(state: StockDetailState, vm: HalleyViewModel) {
             }
             item {
                 SectionTitle("Güncel haber analizi (son 3 gün)")
-                if (state.news.isEmpty()) NoticeText("Bu hisse için son 3 günde yayımlanmış ve analiz edilmiş haber yok. \"Haberleri tara\" ile hisseye özel arama yapabilirsin.")
+                if (state.news.isEmpty()) NoticeText("Bu hisse için son 3 günde yayımlanmış ve analiz edilmiş haber yok. \"Haber analizi yap\" ile hisseye özel arama yapabilirsin.")
                 else HalleyCard {
                     state.news.forEach { n ->
                         val label = when (n.analysis.direction) { 1 -> "Olumlu"; -1 -> "Olumsuz"; else -> "Nötr" }
@@ -105,21 +102,6 @@ fun StockDetailScreen(state: StockDetailState, vm: HalleyViewModel) {
                             color = valueColor(n.analysis.direction.toDouble()), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                         NoticeText(n.title, HalleyColors.TextSecondary)
                     }
-                }
-            }
-            item {
-                SectionTitle("Basit geçmiş test (SMA 20/50)")
-                HalleyCard {
-                    val bt = state.backtest
-                    if (bt == null) NoticeText(state.backtestNote ?: "Yeterli geçmiş veri yok.")
-                    else {
-                        KeyValue("Getiri", fmtSigned(bt.totalReturnPercent), valueColor(bt.totalReturnPercent))
-                        KeyValue("Maks. düşüş", fmt(bt.maxDrawdownPercent, 1, "%"), HalleyColors.Negative)
-                        KeyValue("İşlem / kazanma", "${bt.tradeCount} / ${fmt(bt.winRatePercent, 1, "%")}")
-                        KeyValue("Kâr faktörü", bt.profitFactor?.let { fmt(it) } ?: "-")
-                        if (bt.tradeCount < 20) NoticeText("Az sayıda işlem: sonuç istatistiksel olarak anlamlı değildir.", HalleyColors.Warning)
-                    }
-                    NoticeText("Bu yalnız temel bir kıyas modelidir (sonraki seans açılışında giriş, ATR stop, 2R hedef, komisyon+kayma dahil); Halley'in sinyal stratejisi değildir. Geçmiş sonuç geleceği garanti etmez.")
                 }
             }
         }
@@ -162,46 +144,30 @@ fun PlanSection(plan: TradePlanResult?) {
 
 @Composable
 fun SettingsScreen(vm: HalleyViewModel) {
-    val ai by vm.ai.collectAsState()
     val events by vm.appEvents.collectAsState()
-    val daily by vm.dailyScanEnabled.collectAsState()
+    val auto by vm.autoScan.collectAsState()
     val context = androidx.compose.ui.platform.LocalContext.current
-    var showKey by remember { mutableStateOf(false) }
-    var showBudget by remember { mutableStateOf(false) }
     var showLog by remember { mutableStateOf(false) }
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = detailPadding, verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
-            SectionTitle("OpenAI haber analizi")
-            HalleyCard {
-                KeyValue("API anahtarı", if (ai.hasKey) "kayıtlı (şifreli)" else "yok", if (ai.hasKey) HalleyColors.Positive else HalleyColors.TextSecondary)
-                KeyValue("Bu ayki tahmini harcama", "${String.format(Locale.US, "%.4f", ai.monthSpendUsd)} $")
-                KeyValue("Aylık sınır", "${String.format(Locale.US, "%.2f", ai.budgetUsd)} $")
-                KeyValue("Tek seferde en çok haber", "${ai.maxNewsPerRun}")
-                NoticeText("Anahtar yalnız bu cihazda Android Keystore (AES-GCM) ile şifreli saklanır; loglara ve yedeğe yazılmaz. Analiz yalnız sen düğmeye bastığında çalışır ve OpenAI hesabında ücret oluşturabilir.")
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = { showKey = true }) { Text(if (ai.hasKey) "Anahtarı değiştir" else "Anahtar ekle") }
-                    OutlinedButton(onClick = { showBudget = true }) { Text("Sınırlar") }
-                }
-                if (ai.hasKey) TextButton(onClick = { vm.saveApiKey("") }) { Text("Anahtarı sil", color = HalleyColors.Negative) }
-            }
-        }
-        item {
-            SectionTitle("Tarama ve bildirimler")
+            SectionTitle("Otomatik tarama ve bildirimler")
             HalleyCard {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Günlük otomatik tarama", color = HalleyColors.TextPrimary, modifier = Modifier.weight(1f))
-                    Switch(checked = daily, onCheckedChange = vm::setDailyScan)
+                    Text("Günde 3 otomatik tarama", color = HalleyColors.TextPrimary, modifier = Modifier.weight(1f))
+                    Switch(checked = auto, onCheckedChange = vm::setAutoScan)
                 }
-                val notify = MarketNotification.canNotify(context)
+                NoticeText("İşlem günlerinde 09:40 (açılış öncesi), 13:30 (gün ortası) ve 18:40 (kapanış sonrası); yarım günlerde 09:40 ve 13:20. " +
+                    "Uygulamayı açmak tarama başlatmaz. Saatleri Android pil yönetimi birkaç dakika kaydırabilir.")
+                val notify = NotificationCenter.canNotify(context)
                 KeyValue("Bildirim izni", if (notify) "verildi" else "kapalı", if (notify) HalleyColors.Positive else HalleyColors.Warning)
-                if (!notify) NoticeText("Tarama bitti bildirimleri için sistem ayarlarından Halley bildirimlerine izin ver.")
+                if (!notify) NoticeText("Bildirimler için sistem ayarlarından Halley bildirimlerine izin ver. İzin olmasa da bildirimler uygulamadaki Bildirimler sayfasına kaydedilir.")
             }
         }
         item {
             SectionTitle("Tanılama kayıtları")
             HalleyCard {
-                NoticeText("Hata ve uyarılar cihazda tutulur (son 500 kayıt). API anahtarı ve kişisel veriler kaydedilmez.")
+                NoticeText("Hata ve uyarılar cihazda tutulur (son 500 kayıt). Kişisel veri kaydedilmez.")
                 OutlinedButton(onClick = { showLog = !showLog }) { Text(if (showLog) "Kayıtları gizle" else "Kayıtları göster (${events.size})") }
             }
         }
@@ -218,15 +184,10 @@ fun SettingsScreen(vm: HalleyViewModel) {
             SectionTitle("Hakkında")
             HalleyCard {
                 KeyValue("Sürüm", BuildConfigInfo.versionLabel(context))
-                KeyValue("Strateji sürümü", PredictionSnapshotFactory.STRATEGY_VERSION)
                 NoticeText("Halley bilgi amaçlı bir analiz aracıdır, yatırım tavsiyesi değildir. Gerçek para ile işlem yapmaz, aracı kuruma bağlanmaz ve otomatik emir göndermez. " +
-                    "Fiyat verisi Yahoo Finance'in resmî olmayan uç noktasından gecikmeli gelir; borsa verisi yerine geçmez.")
+                    "Fiyat verisi Yahoo Finance'in resmî olmayan uç noktasından gecikmeli gelir; borsa verisi yerine geçmez. Haber analizi ücretsiz anahtar ifade kurallarıyla yapılır.")
             }
         }
-    }
-    if (showKey) ApiKeyDialog(onDismiss = { showKey = false }) { vm.saveApiKey(it); showKey = false }
-    if (showBudget) BudgetDialog(ai.budgetUsd, ai.maxNewsPerRun, onDismiss = { showBudget = false }) { usd, max ->
-        vm.setBudget(usd, max); showBudget = false
     }
 }
 
@@ -235,49 +196,4 @@ object BuildConfigInfo {
         val info = context.packageManager.getPackageInfo(context.packageName, 0)
         "${info.versionName}"
     }.getOrDefault("-")
-}
-
-@Composable
-fun ApiKeyDialog(onDismiss: () -> Unit, onSave: (String) -> Unit) {
-    var value by remember { mutableStateOf("") }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("OpenAI API anahtarı") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Anahtar cihazda şifrelenerek saklanır ve ekranda gösterilmez.", fontSize = 13.sp)
-                OutlinedTextField(value = value, onValueChange = { value = it.trim() }, label = { Text("sk-…") }, singleLine = true,
-                    visualTransformation = PasswordVisualTransformation())
-            }
-        },
-        confirmButton = { TextButton(onClick = { onSave(value) }, enabled = value.isNotBlank()) { Text("Kaydet") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("İptal") } }
-    )
-}
-
-@Composable
-fun BudgetDialog(currentUsd: Double, currentMax: Int, onDismiss: () -> Unit, onSave: (Double, Int) -> Unit) {
-    var usd by remember { mutableStateOf(String.format(Locale.US, "%.2f", currentUsd)) }
-    var max by remember { mutableStateOf(currentMax.toString()) }
-    var error by remember { mutableStateOf<String?>(null) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("AI kullanım sınırları") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(usd, { usd = it }, label = { Text("Aylık sınır (USD, 0–${AppSettings.MAX_BUDGET.toInt()})") }, singleLine = true)
-                OutlinedTextField(max, { max = it.filter(Char::isDigit).take(2) }, label = { Text("Tek seferde en çok haber (1–20)") }, singleLine = true)
-                error?.let { Text(it, color = HalleyColors.Negative, fontSize = 12.sp) }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = {
-                val u = usd.replace(",", ".").toDoubleOrNull()
-                val m = max.toIntOrNull()
-                if (u == null || u < 0 || u > AppSettings.MAX_BUDGET || m == null || m !in 1..20) error = "Geçerli değerler gir."
-                else onSave(u, m)
-            }) { Text("Kaydet") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("İptal") } }
-    )
 }
