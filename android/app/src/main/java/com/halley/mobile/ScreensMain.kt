@@ -123,13 +123,15 @@ fun OpportunitiesScreen(vm: HalleyViewModel) {
             }
         }
         items(picks, key = { "ready_${it.id}" }) { pick ->
-            ReadyPickCard(pick, checks[pick.ticker], onCheckNews = { vm.checkNews(pick.ticker) }) { vm.openStock(pick.ticker) }
+            ReadyPickCard(pick, checks[pick.ticker], onCheckNews = { vm.checkNews(pick.ticker) }, onCopyReport = { vm.copyPickReport(pick) }) {
+                vm.openStock(pick.ticker)
+            }
         }
     }
 }
 
 @Composable
-fun ReadyPickCard(pick: ReadyPickEntity, newsCheck: NewsCheckState?, onCheckNews: () -> Unit, onClick: () -> Unit) {
+fun ReadyPickCard(pick: ReadyPickEntity, newsCheck: NewsCheckState?, onCheckNews: () -> Unit, onCopyReport: () -> Unit, onClick: () -> Unit) {
     val tech = pick.source == ReadyOpportunities.SOURCE_TECH
     HalleyCard(onClick = onClick) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -153,7 +155,14 @@ fun ReadyPickCard(pick: ReadyPickEntity, newsCheck: NewsCheckState?, onCheckNews
         NoticeText(pick.reason, HalleyColors.TextSecondary)
         NoticeText("Açılış azami girişin üstündeyse alım önerilmez.")
         NewsCheckPanel(newsCheck, hasReadyPick = true, trend = null, onCheck = onCheckNews)
+        CopyReportButton(onCopyReport)
     }
+}
+
+/** Copies a short report + prompt so the user can ask ChatGPT for a second opinion. */
+@Composable
+fun CopyReportButton(onCopy: () -> Unit) {
+    OutlinedButton(onClick = onCopy, modifier = Modifier.fillMaxWidth()) { Text("Raporu kopyala (ChatGPT'ye sor)") }
 }
 
 /**

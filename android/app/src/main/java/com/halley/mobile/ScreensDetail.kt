@@ -85,6 +85,7 @@ fun StockDetailScreen(state: StockDetailState, vm: HalleyViewModel) {
                 }
             }
             item { PlanSection(state.plan) }
+            item { CopyReportButton { vm.copyStockReport(state) } }
             item {
                 SectionTitle("Haber kontrolü")
                 HalleyCard {

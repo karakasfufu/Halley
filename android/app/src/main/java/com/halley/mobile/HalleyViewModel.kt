@@ -240,6 +240,42 @@ class HalleyViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    // ---- "Raporu kopyala" (second opinion in ChatGPT) ---------------------------------------
+
+    fun copyPickReport(pick: ReadyPickEntity) = copyReport(pick.ticker) { company, analysis, news, regime, now ->
+        ReportBuilder.pickReport(pick, company, analysis, news, regime, now)
+    }
+
+    fun copyPortfolioReport(advice: PortfolioAdvice) = copyReport(advice.ticker) { company, analysis, news, regime, now ->
+        ReportBuilder.portfolioReport(advice, company, analysis, news, regime, now)
+    }
+
+    fun copyStockReport(state: StockDetailState) = copyReport(state.ticker) { company, analysis, news, regime, now ->
+        ReportBuilder.stockReport(state.ticker, company, state.analysis ?: analysis, state.plan, news, regime, now)
+    }
+
+    private fun copyReport(
+        ticker: String,
+        build: (String?, TechnicalSnapshot?, List<FreshNewsAnalysis>, MarketRegimeEntity?, Long) -> String
+    ) {
+        viewModelScope.launch {
+            val now = System.currentTimeMillis()
+            val text = runCatching {
+                withContext(Dispatchers.IO) {
+                    val company = db.trackedTickerDao().allTickers().firstOrNull { it.ticker == ticker }?.companyName
+                    val benchmark = MarketDataGuard.clean(db.dailyPriceDao().latest("XU100", 520).asReversed().map { it.toBar() }, now).bars
+                    val bars = MarketDataGuard.clean(db.dailyPriceDao().latest(ticker, 520).asReversed().map { it.toBar() }, now).bars
+                    val analysis = TechnicalAnalysis.analyze(ticker, bars, benchmark.takeIf { it.isNotEmpty() }, LocalDate.now(zone))
+                    val news = db.newsAnalysisDao().freshForTicker(ticker, now - NewsVerdictEngine.WINDOW_MILLIS, now, 20)
+                    build(company, analysis, news, db.marketRegimeDao().latest(), now)
+                }
+            }.getOrElse { say("Rapor hazırlanamadı: ${UserMessages.forException(it)}"); return@launch }
+            val clipboard = app.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+            clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Halley raporu $ticker", text))
+            say("$ticker raporu kopyalandı. ChatGPT'ye yapıştırıp gönderebilirsin.")
+        }
+    }
+
     // ---- Stock detail -------------------------------------------------------------------------
 
     fun closeDetail() { _detail.value = null }

@@ -75,7 +75,7 @@ fun PortfolioScreen(vm: HalleyViewModel) {
         }
         items(state.advices, key = { "pos_${it.ticker}" }) { a ->
             HoldingCard(a, onOpen = { vm.openStock(a.ticker) }, onBuy = { dialog = PortfolioCalc.BUY to a.ticker },
-                onSell = { dialog = PortfolioCalc.SELL to a.ticker })
+                onSell = { dialog = PortfolioCalc.SELL to a.ticker }, onCopyReport = { vm.copyPortfolioReport(a) })
         }
         if (transactions.isNotEmpty()) {
             item {
@@ -120,7 +120,7 @@ fun PortfolioScreen(vm: HalleyViewModel) {
 }
 
 @Composable
-fun HoldingCard(a: PortfolioAdvice, onOpen: () -> Unit, onBuy: () -> Unit, onSell: () -> Unit) {
+fun HoldingCard(a: PortfolioAdvice, onOpen: () -> Unit, onBuy: () -> Unit, onSell: () -> Unit, onCopyReport: () -> Unit) {
     val p = a.position
     HalleyCard(onClick = onOpen) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -144,6 +144,7 @@ fun HoldingCard(a: PortfolioAdvice, onOpen: () -> Unit, onBuy: () -> Unit, onSel
             OutlinedButton(onClick = onBuy, modifier = Modifier.weight(1f)) { Text("Ekleme yap") }
             OutlinedButton(onClick = onSell, modifier = Modifier.weight(1f)) { Text("Satış gir") }
         }
+        CopyReportButton(onCopyReport)
     }
 }
 
