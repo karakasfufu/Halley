@@ -24,16 +24,16 @@ To install the CI build: download the artifact from the workflow run, unzip, the
 | File | Responsibility |
 |---|---|
 | `ScanEngine.kt` | Testable market scan: batches, progress (`scan_runs`), cache-aware downloads, signals |
-| `ScanScheduler.kt` | WorkManager worker + scheduling (daily, manual, batch chain) |
+| `ScanScheduler.kt` | WorkManager worker; 3 daily scan slots (09:40/13:30/18:40), manual scan, batch chain |
+| `MarketNotification.kt` | `NotificationCenter` (history + de-duplicated notifications), `ScanAftermath` (per-pick and portfolio notifications) |
+| `Portfolio.kt` | Manual positions (average cost), sell/hold/add advice, post-scan portfolio check |
 | `MarketDataGuard.kt` | OHLCV validation, unsettled-session filter, freshness gate, split re-adjustment detection |
 | `TechnicalAnalysis.kt` | Indicators and data-quality checks (Python `technical.py` parity) |
 | `TradePlan.kt`, `MarketRegime.kt` | Trade-plan scenarios and market regime |
-| `PaperTradeEvaluator.kt`, `PaperTradePerformance.kt` | Virtual-trade lifecycle and performance report |
-| `PredictionSnapshot.kt` | Immutable signal evidence |
 | `NewsFeedClient.kt`, `KapDisclosureClient.kt`, `TickerMatcher.kt` | RSS/KAP ingestion and ticker matching |
 | `KeywordNewsAnalyzer.kt`, `TickerNewsCheck.kt` | Free keyword news analysis, per-stock news check, news tone + advice |
-| `OpenAiNewsAnalyzer.kt`, `NewsAiService.kt`, `AppSettings.kt`, `ApiKeyStore.kt` | User-triggered AI analysis, budget, encrypted key |
-| `HalleyDatabase.kt` | Room schema v14, migrations, append-only triggers |
+| `AppSettings.kt` | Preferences (automatic scans on/off) |
+| `HalleyDatabase.kt` | Room schema v15, migrations, append-only triggers |
 | `HalleyViewModel.kt`, `Screens*.kt`, `UiComponents.kt`, `MainActivity.kt` | Compose UI |
 
 ## Python parity fixtures
@@ -48,9 +48,9 @@ python android/tools/generate_python_parity_fixtures.py
 
 ## Safety rules
 
-- Never generate a fresh signal from stale, unsettled, inconsistent or critical price data.
-- News supports a signal only if it was published within the last three days.
-- Prediction evidence and lifecycle events are append-only (enforced by SQLite triggers).
-- Keyword news analysis is free and offline; AI analysis runs only when the user asks, within a monthly budget; the key is encrypted with Android Keystore.
-- No broker integration, no real-money execution, no automatic orders. Past or virtual performance is not a
-  guarantee of future returns.
+- Never generate a ready pick from stale, unsettled, inconsistent or critical price data.
+- News supports a pick only if it was published within the last three days.
+- News analysis is free and offline (keyword rules); no AI, no API keys.
+- Opening the app never starts a scan; automatic scans run three times per trading day.
+- No broker integration, no real-money execution, no automatic orders. Portfolio advice and ready picks are
+  information only, not investment advice.
