@@ -1,7 +1,7 @@
 # Halley Android Native Port Plan
 
 Status: **debug beta — unit tests and debug APK build verified in CI; not yet exercised on a physical device.**
-Target branch: `android-native-port` · Repository: `karakasfufu/Halley` · App version `0.5.0-beta` (versionCode 5)
+Target branch: `android-native-port` · Repository: `karakasfufu/Halley` · App version `0.5.1-beta` (versionCode 6)
 
 > The Android port is a native Kotlin/Jetpack Compose application. The Python `regime.py` classifier is deterministic
 > trend/volatility/breadth logic, not an HMM; the Android implementation follows that deterministic design.
@@ -65,6 +65,9 @@ Target branch: `android-native-port` · Repository: `karakasfufu/Halley` · App 
 - `PortfolioAdvisor` (deterministic, explainable): price ≤ stop (user stop, else 20-day support − 0.5 ATR) → SAT; negative news → AZALT; target reached or RSI ≥ 75 in profit → KÂR AL; downtrend below EMA50 → AZALT; today's ready pick or uptrend + positive news while not at a loss → EKLE (never averages down); else KALSIN. Rules are hand-built and not validated; information only.
 - The check after each scan downloads a fresh (delayed) Yahoo price per holding, so the midday check uses the intraday price; technical indicators use settled candles only.
 
+### Second opinion: "Raporu kopyala" (0.5.1)
+- Ready-pick cards, portfolio holdings and the stock detail copy a short report to the clipboard (`ReportBuilder`): Halley's recommendation and reasons, plan levels or position, technical data, market regime, Halley's keyword news reading, and a prompt asking ChatGPT to check the reasoning, research current news (last 7 days, with dates and sources) and give the final word (AL/BEKLE/ALMA or TUT/EKLE/AZALT/SAT). Nothing is sent anywhere by the app; the user pastes it.
+
 ### Removed in 0.5.0
 - AI news analysis, virtual trades, virtual performance report, trade journal, SMA backtest. Their database tables (`paper_trades`, `paper_trade_events`, `prediction_snapshots`, `trade_journal`) are left untouched on upgraded phones so no data is deleted; the app no longer reads them.
 
@@ -111,6 +114,7 @@ Target branch: `android-native-port` · Repository: `karakasfufu/Halley` · App 
 - No backend, no broker integration, no automatic order execution.
 
 ## CI record
+- 2026-12-08 · commit `9cd545d` (0.5.1-beta: copy-report button, `ReportBuilderTest`) · run `48036883777` (https://github.com/karakasfufu/Halley/actions/runs/48036883777): tests and `assembleDebug` **passed**. Not yet run on a device.
 - 2026-12-08 · commit `587cb15` (0.5.0-beta: simplified UI, AI and virtual trades removed, 3 daily scans, portfolio advice, notification history, schema 15) · run `48030483466` (https://github.com/karakasfufu/Halley/actions/runs/48030483466): tests and `assembleDebug` **passed**, APK artifact uploaded. Not yet run on a device.
 - 2026-12-06 · commit `1529dfd` (0.4.0-beta: free keyword news analysis, per-stock news check, schema 14) · run `47667407357` (https://github.com/karakasfufu/Halley/actions/runs/47667407357): tests (incl. `KeywordNewsAnalyzerTest`, `NewsVerdictEngineTest`, new scan test) and `assembleDebug` **passed**, APK artifact uploaded. Not yet run on a device.
 - 2026-12-06 · commit `f570aea` (0.3.0-beta: hazır fırsatlar, no-price handling, schema 13) · run `47648146280` (https://github.com/karakasfufu/Halley/actions/runs/47648146280): tests and `assembleDebug` **passed**, APK artifact uploaded.
