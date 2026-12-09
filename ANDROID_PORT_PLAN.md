@@ -134,6 +134,7 @@ Target branch: `android-native-port` · Repository: `karakasfufu/Halley` · App 
 - No backend, no broker integration, no automatic order execution.
 
 ## CI record
+- 2026-12-09 · commit `1d6e62d` (0.6.2-beta: slot alarms + foreground scans, battery exemption, CI signing from secrets; `BackgroundWorkTest`) · run `48319805209` (https://github.com/karakasfufu/Halley/actions/runs/48319805209): tests and `assembleDebug` **passed**; signing secrets not yet added, so this APK still uses a random debug key. Not yet run on a device.
 - 2026-12-09 · commit `035807d` (0.6.1-beta: kept picks, live portfolio, hourly portfolio checks; `ReadyPickMergeTest`, new `ScanSlotsTest` and `ScanAftermathTest` cases) · run `48317966239` (https://github.com/karakasfufu/Halley/actions/runs/48317966239): tests and `assembleDebug` **passed**. Not yet run on a device.
 - 2026-12-09 · commit `ed6d886` (0.6.0-beta: tp1_v1 model, no support-bounce picks, outcome tracking; `Tp1ModelTest`, `PickOutcomeTest`) · run `48273437616` (https://github.com/karakasfufu/Halley/actions/runs/48273437616): tests and `assembleDebug` **passed** (the first run `48272582882` failed on a Kotlin type error, fixed in `ed6d886`). Not yet run on a device.
 - 2026-12-08 · commit `9cd545d` (0.5.1-beta: copy-report button, `ReportBuilderTest`) · run `48036883777` (https://github.com/karakasfufu/Halley/actions/runs/48036883777): tests and `assembleDebug` **passed**. Not yet run on a device.
