@@ -77,7 +77,7 @@ class HalleyViewModel(application: Application) : AndroidViewModel(application) 
         .catch { emit(emptyList()) }.stateIn(viewModelScope, sharing, emptyList())
     val trackRecord: StateFlow<PickOutcome.Summary?> = db.readyPickDao()
         .observeSince(LocalDate.now(ZoneId.of("Europe/Istanbul")).minusDays(TRACK_DAYS.toLong()).toString())
-        .map { PickOutcome.summarize(it) }
+        .map<List<ReadyPickEntity>, PickOutcome.Summary?> { PickOutcome.summarize(it) }
         .catch { emit(null) }.stateIn(viewModelScope, sharing, null)
     val transactions: StateFlow<List<PortfolioTransactionEntity>> = db.portfolioDao().observeAll()
         .catch { emit(emptyList()) }.stateIn(viewModelScope, sharing, emptyList())
