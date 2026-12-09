@@ -5,6 +5,7 @@ import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy
+import androidx.work.ForegroundInfo
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
@@ -15,7 +16,9 @@ import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 /** Network-backed scan inputs. Each source fails independently; one broken feed never stops a scan. */
@@ -136,15 +139,21 @@ class PortfolioCheck(private val db: HalleyDatabase, private val center: Notific
 }
 
 class PortfolioCheckWorker(appContext: Context, params: WorkerParameters) : CoroutineWorker(appContext, params) {
+    override suspend fun getForegroundInfo(): ForegroundInfo = WorkNotification.info(applicationContext, "Portföy kontrol ediliyor…")
+
     override suspend fun doWork(): Result {
         val database = HalleyDatabase.get(applicationContext)
-        if (AppSettings(applicationContext).autoScanEnabled) ScanScheduler.ensureScheduled(applicationContext)
+        val settings = AppSettings(applicationContext)
+        inputData.getString(DailyScanWorker.KEY_SLOT)?.let { slot -> if (!settings.claimSlot(slot)) return Result.success() }
+        if (settings.autoScanEnabled) ScanScheduler.ensureScheduled(applicationContext)
         if (database.portfolioDao().all().isEmpty()) return Result.success()
         val yahoo = YahooFinanceClient()
         val prices = PriceSource { ticker, range -> yahoo.dailyBars(ticker, range) }
         return try {
             PortfolioCheck(database, NotificationCenter(applicationContext, database), prices).run()
             Result.success()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             AppLog.error(database, "portfoy", "Saatlik portföy kontrolü yapılamadı", e)
             Result.success()
@@ -156,8 +165,25 @@ class DailyScanWorker(
     appContext: Context,
     params: WorkerParameters
 ) : CoroutineWorker(appContext, params) {
+    override suspend fun getForegroundInfo(): ForegroundInfo = WorkNotification.info(applicationContext, "Piyasa taranıyor…")
+
+    /** Foreground service so Android does not stop the scan when the app is in the background (0.6.2). */
+    private suspend fun goForeground(): Boolean = try {
+        setForeground(getForegroundInfo())
+        true
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        // Android 12+ refuses a background foreground start without an exemption; fall back to chained batches.
+        false
+    }
+
     override suspend fun doWork(): Result {
         val database = HalleyDatabase.get(applicationContext)
+        val settings = AppSettings(applicationContext)
+        inputData.getString(KEY_SLOT)?.let { slot ->
+            if (runAttemptCount == 0 && !settings.claimSlot(slot)) return Result.success()
+        }
         val yahoo = YahooFinanceClient()
         val prices = PriceSource { ticker, range -> yahoo.dailyBars(ticker, range) }
         val engine = ScanEngine(db = database, prices = prices, inputs = NetworkScanInputs())
@@ -167,19 +193,27 @@ class DailyScanWorker(
             var offset = inputData.getInt(KEY_OFFSET, 0)
             if (runId == null) {
                 // Keep the next automatic scans queued, whatever happens to this one.
-                if (AppSettings(applicationContext).autoScanEnabled) ScanScheduler.ensureScheduled(applicationContext)
+                if (settings.autoScanEnabled) ScanScheduler.ensureScheduled(applicationContext)
                 val started = engine.startRun(trigger) ?: return Result.success()
                 runId = started.id
                 offset = 0
             }
-            val outcome = engine.runBatch(runId, offset)
+            val foreground = goForeground()
+            var outcome = engine.runBatch(runId, offset)
+            // In the foreground the whole scan runs here; otherwise each batch is its own work request.
+            while (foreground && outcome.nextOffset != null) {
+                delay(outcome.delayMillis)
+                outcome = engine.runBatch(runId, outcome.nextOffset!!)
+            }
             val run = outcome.run
             if (outcome.nextOffset != null) {
-                ScanScheduler.enqueueContinuation(applicationContext, runId, outcome.nextOffset, outcome.delayMillis)
+                ScanScheduler.enqueueContinuation(applicationContext, runId, outcome.nextOffset!!, outcome.delayMillis)
             } else if (outcome.finished && run != null && run.finishedAtMillis != null) {
                 ScanAftermath(database, NotificationCenter(applicationContext, database), prices).run(run)
             }
             Result.success()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             AppLog.error(database, ScanEngine.SOURCE, "Tarama işi beklenmedik şekilde durdu; yeniden denenecek", e)
             if (runAttemptCount < 3) Result.retry() else Result.failure()
@@ -190,6 +224,8 @@ class DailyScanWorker(
         const val KEY_RUN_ID = "runId"
         const val KEY_OFFSET = "offset"
         const val KEY_TRIGGER = "trigger"
+        /** Automatic slot id (its work name); used to run each slot once, see [AppSettings.claimSlot]. */
+        const val KEY_SLOT = "slot"
     }
 }
 
@@ -235,7 +271,7 @@ object ScanScheduler {
             val request = OneTimeWorkRequestBuilder<DailyScanWorker>()
                 .setConstraints(network())
                 .setInitialDelay((planned.atMillis - nowMillis).coerceAtLeast(0L), TimeUnit.MILLISECONDS)
-                .setInputData(workDataOf(DailyScanWorker.KEY_TRIGGER to planned.slot.label))
+                .setInputData(workDataOf(DailyScanWorker.KEY_TRIGGER to planned.slot.label, DailyScanWorker.KEY_SLOT to planned.workName))
                 .addTag(SLOT_TAG)
                 .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 1, TimeUnit.MINUTES)
                 .build()
@@ -245,9 +281,17 @@ object ScanScheduler {
             val request = OneTimeWorkRequestBuilder<PortfolioCheckWorker>()
                 .setConstraints(network())
                 .setInitialDelay((planned.atMillis - nowMillis).coerceAtLeast(0L), TimeUnit.MILLISECONDS)
+                .setInputData(workDataOf(DailyScanWorker.KEY_SLOT to planned.workName))
                 .addTag(PORTFOLIO_TAG)
                 .build()
             manager.enqueueUniqueWork(planned.workName, ExistingWorkPolicy.KEEP, request)
+        }
+        // Alarms for the very next slots: they fire even while the phone sleeps (the work above is the backup).
+        ScanSlots.upcoming(nowMillis, 1).firstOrNull()?.let {
+            BackgroundAlarms.set(context, BackgroundAlarms.KIND_SCAN, it.workName, it.slot.label, it.atMillis)
+        }
+        PortfolioSlots.upcoming(nowMillis, 1).firstOrNull()?.let {
+            BackgroundAlarms.set(context, BackgroundAlarms.KIND_PORTFOLIO, it.workName, "portföy", it.atMillis)
         }
     }
 
@@ -255,6 +299,7 @@ object ScanScheduler {
         if (enabled) ensureScheduled(context) else WorkManager.getInstance(context).apply {
             cancelAllWorkByTag(SLOT_TAG)
             cancelAllWorkByTag(PORTFOLIO_TAG)
+            BackgroundAlarms.cancelAll(context)
         }
     }
 

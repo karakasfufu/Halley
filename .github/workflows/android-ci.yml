@@ -44,8 +44,22 @@ jobs:
         with:
           gradle-version: "8.9"
 
+      - name: Restore fixed debug signing key
+        shell: bash
+        env:
+          KEYSTORE_B64: ${{ secrets.HALLEY_DEBUG_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > android/halley-debug.p12
+            echo "Fixed debug key restored"
+          else
+            echo "::warning::HALLEY_DEBUG_KEYSTORE_B64 secret missing; the APK is signed with a random debug key and will not install over the previous build"
+          fi
+
       - name: Run unit tests and assemble debug APK
         shell: bash
+        env:
+          HALLEY_DEBUG_KEYSTORE_PASSWORD: ${{ secrets.HALLEY_DEBUG_KEYSTORE_PASSWORD }}
         run: |
           set -o pipefail
           for attempt in 1 2 3; do

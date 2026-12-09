@@ -159,7 +159,25 @@ fun SettingsScreen(vm: HalleyViewModel) {
                     Switch(checked = auto, onCheckedChange = vm::setAutoScan)
                 }
                 NoticeText("İşlem günlerinde 09:40 (açılış öncesi), 13:30 (gün ortası) ve 18:40 (kapanış sonrası); yarım günlerde 09:40 ve 13:20. " +
-                    "Uygulamayı açmak tarama başlatmaz. Saatleri Android pil yönetimi birkaç dakika kaydırabilir.")
+                    "Uygulamayı açmak tarama başlatmaz. Uygulama kapalıyken de alarmla başlar; tarama sürerken \"Piyasa taranıyor\" bildirimi görünür. " +
+                    "Portföy seans içinde saatte bir kontrol edilir.")
+                var unrestricted by remember { mutableStateOf(BackgroundAlarms.isIgnoringBatteryOptimizations(context)) }
+                val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current
+                androidx.compose.runtime.DisposableEffect(lifecycle) {
+                    val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+                        if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) unrestricted = BackgroundAlarms.isIgnoringBatteryOptimizations(context)
+                    }
+                    lifecycle.lifecycle.addObserver(observer)
+                    onDispose { lifecycle.lifecycle.removeObserver(observer) }
+                }
+                KeyValue("Arka planda pil kısıtlaması", if (unrestricted) "yok" else "var", if (unrestricted) HalleyColors.Positive else HalleyColors.Warning)
+                if (!unrestricted) {
+                    NoticeText("Telefon uykudayken taramaların zamanında yapılması için Halley'e pil kısıtlamasını kaldır izni ver. " +
+                        "Samsung'da ayrıca Ayarlar › Pil › Arka plan kullanım sınırları › \"Uyuyan uygulamalar\" listesinde Halley olmamalı.")
+                    OutlinedButton(onClick = {
+                        runCatching { context.startActivity(BackgroundAlarms.batteryExemptionIntent(context)) }
+                    }) { Text("Pil kısıtlamasını kaldır") }
+                }
                 val notify = NotificationCenter.canNotify(context)
                 KeyValue("Bildirim izni", if (notify) "verildi" else "kapalı", if (notify) HalleyColors.Positive else HalleyColors.Warning)
                 if (!notify) NoticeText("Bildirimler için sistem ayarlarından Halley bildirimlerine izin ver. İzin olmasa da bildirimler uygulamadaki Bildirimler sayfasına kaydedilir.")

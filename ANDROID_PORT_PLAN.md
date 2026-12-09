@@ -1,7 +1,7 @@
 # Halley Android Native Port Plan
 
 Status: **debug beta — unit tests and debug APK build verified in CI; not yet exercised on a physical device.**
-Target branch: `android-native-port` · Repository: `karakasfufu/Halley` · App version `0.6.1-beta` (versionCode 8)
+Target branch: `android-native-port` · Repository: `karakasfufu/Halley` · App version `0.6.2-beta` (versionCode 9)
 
 > The Android port is a native Kotlin/Jetpack Compose application. The Python `regime.py` classifier is deterministic
 > trend/volatility/breadth logic, not an HMM; the Android implementation follows that deterministic design.
@@ -57,6 +57,11 @@ Target branch: `android-native-port` · Repository: `karakasfufu/Halley` · App 
 - Maximum entry (≤ entry + 0.3 ATR, TP1 R/R still ≥ 1:1.5), entry band, horizon estimate, reasons; overall score 0–100 shown as information only (Python's 5-year test: no TP1 predictive power).
 - Each pick is stored (`ready_picks`), shown on the Fırsatlar page and sent as its own notification (once per pick).
 - Ported from Python `prices.py`: KAP codes with no Yahoo price at all (usually not traded) are remembered and retried weekly; they no longer count as failures, and coverage is measured on the tradable universe.
+
+### 0.6.2: install over the previous build, background reliability
+- Device feedback 2026-12-09: a new APK would not install over the old one, and scans seemed not to run while the app was in the background.
+- Install: each CI runner signed with its own random debug key, so Android refused the update. CI now restores a fixed debug-only PKCS12 key from the repository secrets `HALLEY_DEBUG_KEYSTORE_B64` and `HALLEY_DEBUG_KEYSTORE_PASSWORD` (neither in Git; the user adds them once in GitHub). Moving from ≤ 0.6.1 needs one last uninstall (old signature); after that updates install over each other and keep data.
+- Background: every automatic slot (scans and hourly portfolio checks) now also gets an alarm allowed while idle (`USE_EXACT_ALARM`); it starts an expedited worker that runs as a `dataSync` foreground service with a "Piyasa taranıyor…" notification and runs all batches in one go. WorkManager's delayed request stays as a backup; `AppSettings.claimSlot` makes each slot run once. Alarms are re-armed after reboot and app update. Ayarlar shows whether Halley is exempt from battery restrictions and opens the system dialog. Not verified on a device.
 
 ### 0.6.1: kept picks, live portfolio, hourly portfolio checks
 - Device feedback 2026-12-09: a pick notified by the morning scan vanished after the midday scan. Cause: every scan of the same settled session replaced that day's picks (`replaceDay`), so a pick the later scan no longer produced (the 0.6.0 rules drop support bounces; the 3-day news window can expire) was deleted, also from outcome tracking. Now `ReadyOpportunities.mergeDay` keeps every notified pick of the day, with a note that the later scan no longer confirmed it. The already-deleted pick cannot be restored.
