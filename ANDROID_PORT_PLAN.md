@@ -1,7 +1,7 @@
 # Halley Android Native Port Plan
 
 Status: **debug beta — unit tests and debug APK build verified in CI; not yet exercised on a physical device.**
-Target branch: `android-native-port` · Repository: `karakasfufu/Halley` · App version `0.6.0-beta` (versionCode 7)
+Target branch: `android-native-port` · Repository: `karakasfufu/Halley` · App version `0.6.1-beta` (versionCode 8)
 
 > The Android port is a native Kotlin/Jetpack Compose application. The Python `regime.py` classifier is deterministic
 > trend/volatility/breadth logic, not an HMM; the Android implementation follows that deterministic design.
@@ -57,6 +57,11 @@ Target branch: `android-native-port` · Repository: `karakasfufu/Halley` · App 
 - Maximum entry (≤ entry + 0.3 ATR, TP1 R/R still ≥ 1:1.5), entry band, horizon estimate, reasons; overall score 0–100 shown as information only (Python's 5-year test: no TP1 predictive power).
 - Each pick is stored (`ready_picks`), shown on the Fırsatlar page and sent as its own notification (once per pick).
 - Ported from Python `prices.py`: KAP codes with no Yahoo price at all (usually not traded) are remembered and retried weekly; they no longer count as failures, and coverage is measured on the tradable universe.
+
+### 0.6.1: kept picks, live portfolio, hourly portfolio checks
+- Device feedback 2026-12-09: a pick notified by the morning scan vanished after the midday scan. Cause: every scan of the same settled session replaced that day's picks (`replaceDay`), so a pick the later scan no longer produced (the 0.6.0 rules drop support bounces; the 3-day news window can expire) was deleted, also from outcome tracking. Now `ReadyOpportunities.mergeDay` keeps every notified pick of the day, with a note that the later scan no longer confirmed it. The already-deleted pick cannot be restored.
+- Portföy page: fresh delayed (Yahoo, ~15 min) prices when the page opens and every minute while BIST is open.
+- Hourly background portfolio check (`PortfolioSlots`, `PortfolioCheckWorker`): 10:05–17:05 and 18:05 (half days 10:05, 11:05, 12:05, 12:45), only with automatic scans on; a SAT / AZALT / KÂR AL / EKLE alert is notified once per stock and action per day. WorkManager may delay a check under Doze; not verified on a device.
 
 ### Strengthened technical selection (0.6.0, user-approved; evidence: `ASAMA6_RAPOR.md`)
 - Python's walk-forward test on 34,579 closed plans (632 stocks, 2022–2026, costs included): the rules alone were break-even over the last 12 months (−0.03 R); the technical score (AUC 0.53) and the overall score (0.49) did not separate winners; breakout was the best scenario (+0.09 R last 12 months), support bounce the worst (−0.40 R).

@@ -412,9 +412,11 @@ class ScanEngine(
                 similarCount = p.similarCount, similarRate = p.similarRate
             )
         }
-        db.readyPickDao().replaceDay(session, rows)
+        val merged = ReadyOpportunities.mergeDay(db.readyPickDao().forDay(session), rows)
+        db.readyPickDao().replaceDay(session, merged)
         AppLog.info(db, SOURCE, "Hazır fırsatlar ($session): ${rankedNews.size} haberli, ${rankedTech.size} yalnız teknik" +
-            " (aday: ${newsPicks.size} + ${techPicks.size})")
+            " (aday: ${newsPicks.size} + ${techPicks.size})" +
+            (if (merged.size > rows.size) "; önceki taramadan korunan ${merged.size - rows.size}" else ""))
         return rankedNews.size to rankedTech.size
     }
 

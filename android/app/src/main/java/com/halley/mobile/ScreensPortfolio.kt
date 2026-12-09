@@ -16,6 +16,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -30,6 +31,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.time.LocalDate
 import java.time.ZoneId
+import kotlinx.coroutines.delay
+
+private const val LIVE_REFRESH_MILLIS = 60_000L
 
 fun actionColor(action: PortfolioAction): Color = when (action) {
     PortfolioAction.SAT -> HalleyColors.Negative
@@ -49,6 +53,16 @@ fun PortfolioScreen(vm: HalleyViewModel) {
     val totalCost = state.advices.sumOf { it.position.costValue }
     val totalValue = state.advices.sumOf { a -> a.price?.let { it * a.position.quantity } ?: a.position.costValue }
 
+    // Live view (0.6.1): fresh delayed prices when the page opens, then every minute while BIST is open.
+    LaunchedEffect(transactions.size) {
+        if (transactions.isEmpty()) return@LaunchedEffect
+        vm.refreshPortfolio(livePrices = true, quiet = true)
+        while (true) {
+            delay(LIVE_REFRESH_MILLIS)
+            if (PortfolioSlots.isMarketOpen(System.currentTimeMillis())) vm.refreshPortfolio(livePrices = true, quiet = true)
+        }
+    }
+
     LazyColumn(Modifier.fillMaxSize(), contentPadding = listPadding, verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
             HalleyCard {
@@ -59,9 +73,10 @@ fun PortfolioScreen(vm: HalleyViewModel) {
                     KeyValue("Kâr / zarar", fmtTl(totalValue - totalCost) + " (" + fmtSigned((totalValue / totalCost - 1) * 100, 1) + ")",
                         valueColor(totalValue - totalCost))
                 }
-                NoticeText("Pozisyonlar her otomatik taramada (09:40, 13:30, 18:40) kontrol edilir; SAT / AZALT / KÂR AL / EKLE uyarıları " +
-                    "ayrı bildirim, KALSIN olanlar tek özet bildirim olarak gelir.")
-                state.checkedAtMillis?.let { NoticeText("Son kontrol ${fmtDateTime(it)}" + if (state.livePrices) " · gecikmeli anlık fiyatlarla" else " · kayıtlı kapanış fiyatlarıyla") }
+                NoticeText("Sayfa açıkken fiyatlar seans boyunca dakikada bir yenilenir (Yahoo, yaklaşık 15 dk gecikmeli). " +
+                    "Seans içinde saatte bir (10:05–17:05 ve 18:05) arka planda da kontrol edilir; SAT / AZALT / KÂR AL / EKLE uyarısı " +
+                    "aynı gün aynı hisse için bir kez bildirilir. Akşam taramasında KALSIN olanlar tek özet bildirimle gelir.")
+                state.checkedAtMillis?.let { NoticeText("Son güncelleme ${fmtDateTime(it)}" + if (state.livePrices) " · gecikmeli anlık fiyatlarla" else " · kayıtlı kapanış fiyatlarıyla") }
                 state.error?.let { NoticeText(it, HalleyColors.Negative) }
                 if (state.loading) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

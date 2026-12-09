@@ -51,4 +51,26 @@ class ScanAftermathTest {
         aftermath.run(run("sabah"), now + 1)
         assertEquals(2, db.notificationLogDao().latest().count { it.kind == NotificationCenter.KIND_PICK })
     }
+
+    @Test
+    fun hourlyPortfolioAlertIsSentOncePerDay() = runBlocking {
+        val days = mutableListOf<LocalDate>()
+        var cursor = sessionDay
+        while (days.size < 260) { if (BistTradingCalendar.isTradingDay(cursor)) days += cursor; cursor = cursor.minusDays(1) }
+        val bars = days.reversed().mapIndexed { i, d ->
+            val c = 100.0 + i * 0.2 + kotlin.math.sin(i / 4.0)
+            DailyBar(d.toString(), c - 0.2, c + 1.0, c - 1.0, c, 200_000L)
+        }
+        db.dailyPriceDao().upsertAll(bars.toEntities("CCCC", now))
+        // Stop far above the price: SAT.
+        db.portfolioDao().insert(PortfolioTransactionEntity(ticker = "CCCC", type = PortfolioCalc.BUY, quantity = 10.0, price = 100.0,
+            date = "2026-11-20", stopLoss = 1000.0, target = null, note = "", createdAtMillis = 1))
+        val check = PortfolioCheck(db, NotificationCenter(context, db), prices = null)
+        assertEquals(1, check.run(now))
+        assertEquals(0, check.run(now + 3_600_000L))
+        val alerts = db.notificationLogDao().latest().filter { it.kind == NotificationCenter.KIND_PORTFOLIO }
+        assertEquals(1, alerts.size)
+        assertTrue(alerts.single().title.contains("SAT"))
+    }
 }
+

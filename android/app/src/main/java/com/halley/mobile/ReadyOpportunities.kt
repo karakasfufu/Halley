@@ -286,6 +286,21 @@ object ReadyOpportunities {
         return ReadyBuild(pick(t, chosen, SOURCE_NEWS, ts, news.score, risk, plan.risks, reason, news.id, estimate), tech = ts)
     }
 
+    const val KEPT_NOTE = "Not: aynı günün sonraki taramasında koşul artık sağlanmadı; bildirildiği için kayıt ve sonuç takibi amacıyla listede tutuluyor."
+
+    /**
+     * Picks of [fresh] plus every earlier pick of the same session that the later scan no longer produced.
+     * A pick that was shown and notified is never silently deleted (0.6.1): it stays on the page and in outcome
+     * tracking, with [KEPT_NOTE] added to its reason.
+     */
+    fun mergeDay(existing: List<ReadyPickEntity>, fresh: List<ReadyPickEntity>): List<ReadyPickEntity> {
+        val ids = fresh.map { it.id }.toSet()
+        val kept = existing.filter { it.id !in ids }.map { old ->
+            if (old.reason.contains(KEPT_NOTE)) old else old.copy(reason = (old.reason.trimEnd() + " " + KEPT_NOTE).trim())
+        }
+        return fresh + kept
+    }
+
     /** Model probability first (the only ordering that showed value in Python's test), then the previous rule. */
     fun rankNews(picks: List<ReadyPick>): List<ReadyPick> = picks.sortedWith(
         compareByDescending<ReadyPick> { it.tp1Probability ?: -1.0 }

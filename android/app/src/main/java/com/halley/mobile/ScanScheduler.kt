@@ -71,6 +71,87 @@ object ScanSlots {
     }
 }
 
+/**
+ * Hourly portfolio checks while BIST is open (0.6.1, user request): 10:05 … 17:05 and 18:05 after the close
+ * (half days: 10:05, 11:05, 12:05 and 12:45). Times are Istanbul time; Android may delay them a little.
+ */
+object PortfolioSlots {
+    private val zone = ZoneId.of("Europe/Istanbul")
+
+    fun timesFor(date: LocalDate): List<LocalTime> = when {
+        !BistTradingCalendar.isTradingDay(date) -> emptyList()
+        BistTradingCalendar.isHalfDay(date) -> listOf(LocalTime.of(10, 5), LocalTime.of(11, 5), LocalTime.of(12, 5), LocalTime.of(12, 45))
+        else -> (10..17).map { LocalTime.of(it, 5) } + LocalTime.of(18, 5)
+    }
+
+    /** True while the session runs (10:00 until the close), used for the live refresh on the Portföy page. */
+    fun isMarketOpen(nowMillis: Long): Boolean {
+        val t = Instant.ofEpochMilli(nowMillis).atZone(zone)
+        val date = t.toLocalDate()
+        if (!BistTradingCalendar.isTradingDay(date)) return false
+        val close = if (BistTradingCalendar.isHalfDay(date)) LocalTime.of(12, 40) else LocalTime.of(18, 0)
+        val time = t.toLocalTime()
+        return !time.isBefore(LocalTime.of(10, 0)) && time.isBefore(close)
+    }
+
+    data class Planned(val date: LocalDate, val time: LocalTime, val atMillis: Long) {
+        val workName: String get() = "halley_portfolio_${date}_${time.hour}${"%02d".format(time.minute)}"
+    }
+
+    fun upcoming(nowMillis: Long, count: Int = 2): List<Planned> {
+        val out = mutableListOf<Planned>()
+        var date = Instant.ofEpochMilli(nowMillis).atZone(zone).toLocalDate()
+        var guard = 0
+        while (out.size < count && guard++ < 30) {
+            for (time in timesFor(date)) {
+                val at = date.atTime(time).atZone(zone).toInstant().toEpochMilli()
+                if (at > nowMillis && out.size < count) out += Planned(date, time, at)
+            }
+            date = date.plusDays(1)
+        }
+        return out
+    }
+}
+
+/**
+ * One hourly portfolio check: fresh (delayed) prices for every holding and a notification only for a SAT /
+ * AZALT / KÂR AL / EKLE alert that was not already sent today for that stock. Never sends orders.
+ */
+class PortfolioCheck(private val db: HalleyDatabase, private val center: NotificationCenter, private val prices: PriceSource?) {
+    private val zone = ZoneId.of("Europe/Istanbul")
+
+    suspend fun run(nowMillis: Long = System.currentTimeMillis()): Int {
+        val advices = PortfolioMonitor(db, prices).check(nowMillis)
+        val day = Instant.ofEpochMilli(nowMillis).atZone(zone).toLocalDate().toString()
+        var sent = 0
+        for (a in advices.filter { it.action != PortfolioAction.KALSIN }) {
+            val price = a.price?.let { " · fiyat " + String.format(java.util.Locale("tr", "TR"), "%.2f TL", it) +
+                if (a.priceIsLive) " (gecikmeli anlık)" else " (son kapanış)" } ?: ""
+            if (center.post("portfoy_${day}_saatlik_${a.ticker}_${a.action.name}", NotificationCenter.KIND_PORTFOLIO, a.ticker,
+                    "${a.ticker}: ${a.action.label}", a.reason + price, nowMillis)) sent++
+        }
+        AppLog.info(db, "portfoy", "Saatlik portföy kontrolü: ${advices.size} pozisyon, $sent yeni uyarı")
+        return sent
+    }
+}
+
+class PortfolioCheckWorker(appContext: Context, params: WorkerParameters) : CoroutineWorker(appContext, params) {
+    override suspend fun doWork(): Result {
+        val database = HalleyDatabase.get(applicationContext)
+        if (AppSettings(applicationContext).autoScanEnabled) ScanScheduler.ensureScheduled(applicationContext)
+        if (database.portfolioDao().all().isEmpty()) return Result.success()
+        val yahoo = YahooFinanceClient()
+        val prices = PriceSource { ticker, range -> yahoo.dailyBars(ticker, range) }
+        return try {
+            PortfolioCheck(database, NotificationCenter(applicationContext, database), prices).run()
+            Result.success()
+        } catch (e: Exception) {
+            AppLog.error(database, "portfoy", "Saatlik portföy kontrolü yapılamadı", e)
+            Result.success()
+        }
+    }
+}
+
 class DailyScanWorker(
     appContext: Context,
     params: WorkerParameters
@@ -114,6 +195,7 @@ class DailyScanWorker(
 
 object ScanScheduler {
     private const val SLOT_TAG = "halley_slot"
+    private const val PORTFOLIO_TAG = "halley_portfolio"
     private const val MANUAL_WORK = "halley_manual_market_scan"
     private const val BATCH_CHAIN = "halley_scan_batches"
     /** Names used by versions ≤ 0.4: a 24 h periodic scan and a scan on every app start. */
@@ -142,7 +224,8 @@ object ScanScheduler {
     }
 
     /**
-     * Queues the next two automatic scans (before the open, midday, after the close). Each slot has its
+     * Queues the next two automatic scans (before the open, midday, after the close) and the next two hourly
+     * portfolio checks. Each slot has its
      * own unique work name with KEEP, so opening the app never starts a scan and never queues one twice.
      */
     fun ensureScheduled(context: Context, nowMillis: Long = System.currentTimeMillis()) {
@@ -158,10 +241,21 @@ object ScanScheduler {
                 .build()
             manager.enqueueUniqueWork(planned.workName, ExistingWorkPolicy.KEEP, request)
         }
+        PortfolioSlots.upcoming(nowMillis, 2).forEach { planned ->
+            val request = OneTimeWorkRequestBuilder<PortfolioCheckWorker>()
+                .setConstraints(network())
+                .setInitialDelay((planned.atMillis - nowMillis).coerceAtLeast(0L), TimeUnit.MILLISECONDS)
+                .addTag(PORTFOLIO_TAG)
+                .build()
+            manager.enqueueUniqueWork(planned.workName, ExistingWorkPolicy.KEEP, request)
+        }
     }
 
     fun setAutoEnabled(context: Context, enabled: Boolean) {
-        if (enabled) ensureScheduled(context) else WorkManager.getInstance(context).cancelAllWorkByTag(SLOT_TAG)
+        if (enabled) ensureScheduled(context) else WorkManager.getInstance(context).apply {
+            cancelAllWorkByTag(SLOT_TAG)
+            cancelAllWorkByTag(PORTFOLIO_TAG)
+        }
     }
 
     fun cancelRunning(context: Context) {

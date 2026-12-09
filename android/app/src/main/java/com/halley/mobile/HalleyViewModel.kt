@@ -200,10 +200,15 @@ class HalleyViewModel(application: Application) : AndroidViewModel(application) 
     // ---- Portfolio ----------------------------------------------------------------------------
 
     /** Recomputes advice; with [livePrices] it downloads a fresh (delayed) price for every holding. */
-    fun refreshPortfolio(livePrices: Boolean) {
-        if (_portfolio.value.loading) return
+    private var portfolioBusy = false
+
+    /** [quiet]: the Portföy page's automatic refresh, without the progress bar or the offline message. */
+    fun refreshPortfolio(livePrices: Boolean, quiet: Boolean = false) {
+        if (portfolioBusy) return
+        if (quiet && livePrices && !_online.value) return
+        portfolioBusy = true
         if (livePrices && !_online.value) { say("İnternet bağlantısı yok; son kayıtlı fiyatlar kullanılıyor."); }
-        _portfolio.value = _portfolio.value.copy(loading = true, error = null)
+        _portfolio.value = _portfolio.value.copy(loading = !quiet, error = null)
         viewModelScope.launch {
             val useNetwork = livePrices && _online.value
             val state = runCatching {
@@ -213,6 +218,7 @@ class HalleyViewModel(application: Application) : AndroidViewModel(application) 
                 PortfolioState(false, advices, System.currentTimeMillis(), useNetwork)
             }.getOrElse { PortfolioState(false, _portfolio.value.advices, _portfolio.value.checkedAtMillis, false, UserMessages.forException(it)) }
             _portfolio.value = state
+            portfolioBusy = false
         }
     }
 
