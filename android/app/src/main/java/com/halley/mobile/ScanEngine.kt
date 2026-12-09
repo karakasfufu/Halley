@@ -218,6 +218,11 @@ class ScanEngine(
         val tradable = current.expectedCount - current.noPriceCount
         val coverageOk = tradable > 0 && current.analyzedCount >= (tradable * 0.9)
         val status = if (coverageOk) ScanRunStatus.COMPLETED else ScanRunStatus.PARTIAL
+        try {
+            trackOutcomes(now)
+        } catch (e: Exception) {
+            AppLog.error(db, SOURCE, "Fırsat sonuçları güncellenemedi", e)
+        }
         val ready = try {
             computeReadyPicks(current.id, benchmark, regimeRow ?: db.marketRegimeDao().latest(), now)
         } catch (e: Exception) {
@@ -331,6 +336,22 @@ class ScanEngine(
         }
     }
 
+    /** Updates the outcome of earlier picks from the cached daily candles (see [PickOutcome]). */
+    private suspend fun trackOutcomes(now: Long) {
+        val session = MarketDataGuard.latestSettledSession(now).toString()
+        var closed = 0
+        for (pick in db.readyPickDao().unresolved(session)) {
+            val bars = db.dailyPriceDao().latest(pick.ticker, 120).asReversed().map { it.toBar() }.filter { it.date <= session }
+            // The cache must still reach back to the signal day, or the entry session would be misread.
+            if (bars.isEmpty() || bars.first().date > pick.signalDay) continue
+            val r = PickOutcome.evaluate(pick, bars) ?: continue
+            if (r.status == pick.outcomeStatus && r.tp1Hit == (pick.tp1Hit == true)) continue
+            db.readyPickDao().setOutcome(pick.id, r.status, r.result, r.tp1Hit, r.r, r.entryPrice, r.day)
+            if (r.status != PickOutcome.OPEN) closed++
+        }
+        if (closed > 0) AppLog.info(db, SOURCE, "$closed hazır fırsatın sonucu kesinleşti")
+    }
+
     /**
      * Selects "hazır fırsatlar" for the latest settled session from the cached data of this scan and
      * stores them for the Fırsatlar page and notifications. Returns
@@ -356,6 +377,12 @@ class ScanEngine(
             val analysis = TechnicalAnalysis.analyze(ticker, bars, benchmark.takeIf { it.isNotEmpty() }, today) ?: return null
             return if (analysis.asOf == session) analysis to bars else null
         }
+        // tp1_v1 was trained on a 250-session window for both the stock and the index (Python WIN).
+        val market = Tp1Model.market(benchmark, session)
+        val benchWindow = benchmark.filter { it.date <= session }.takeLast(Tp1Model.WINDOW).takeIf { it.isNotEmpty() }
+        fun modelFor(ticker: String, bars: List<DailyBar>): ModelContext? = runCatching {
+            TechnicalAnalysis.analyze(ticker, bars.takeLast(Tp1Model.WINDOW), benchWindow, today)?.let { ModelContext(it, market) }
+        }.getOrNull()
 
         val newsPicks = mutableListOf<ReadyPick>()
         val techPicks = mutableListOf<ReadyPick>()
@@ -363,13 +390,13 @@ class ScanEngine(
         for ((ticker, news) in positive) {
             if (ticker !in freshTickers || ticker in negative) continue
             val (analysis, bars) = analysisFor(ticker) ?: continue
-            ReadyOpportunities.buildNews(analysis, bars, news.analysis).pick?.let { newsPicks += it }
+            ReadyOpportunities.buildNews(analysis, bars, news.analysis, modelFor(ticker, bars)).pick?.let { newsPicks += it }
         }
         // Technical-only: cheap pre-filter on the stored snapshot, full analysis only for uptrend stocks.
         for (row in fresh) {
             if (row.ticker in positive || row.ticker in negative || !row.trend.startsWith("Yükseliş")) continue
             val (analysis, bars) = analysisFor(row.ticker) ?: continue
-            ReadyOpportunities.buildTech(analysis, bars).pick?.let { techPicks += it }
+            ReadyOpportunities.buildTech(analysis, bars, modelFor(row.ticker, bars)).pick?.let { techPicks += it }
         }
         val rankedNews = ReadyOpportunities.rankNews(newsPicks)
         val rankedTech = ReadyOpportunities.rankTech(techPicks)
@@ -381,7 +408,8 @@ class ScanEngine(
                 maxEntry = p.maxEntry, stopLoss = p.stopLoss, takeProfit1 = p.takeProfit1, takeProfit2 = p.takeProfit2,
                 riskReward1 = p.riskReward1, horizonLow = p.horizonLow, horizonHigh = p.horizonHigh, techScore = p.techScore,
                 newsScore = p.newsScore, riskLevel = p.riskLevel, risks = p.risks.joinToString("\n"), reason = p.reason,
-                overallScore = p.overallScore, paperTradeId = null
+                overallScore = p.overallScore, paperTradeId = null, tp1Probability = p.tp1Probability, tp1Band = p.tp1Band,
+                similarCount = p.similarCount, similarRate = p.similarRate
             )
         }
         db.readyPickDao().replaceDay(session, rows)

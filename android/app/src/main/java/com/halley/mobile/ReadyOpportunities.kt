@@ -43,12 +43,23 @@ data class ReadyPick(
     val risks: List<String>,
     val reason: String,
     val overallScore: Int,
-    val newsAnalysisId: String? = null
+    val newsAnalysisId: String? = null,
+    /** tp1_v1 estimate (see [Tp1Model]); null when the model inputs are unavailable. */
+    val tp1Probability: Double? = null,
+    val tp1Band: String? = null,
+    val similarCount: Int? = null,
+    val similarRate: Double? = null
 ) {
     val returnTp1Percent: Double get() = (takeProfit1 / entry - 1.0) * 100.0
     val returnTp2Percent: Double get() = (takeProfit2 / entry - 1.0) * 100.0
     val stopPercent: Double get() = (stopLoss / entry - 1.0) * 100.0
 }
+
+/**
+ * Inputs for [Tp1Model]: [view] is the analysis over the model's 250-session window (as in training) and
+ * [market] the BIST 100 inputs for the same day.
+ */
+data class ModelContext(val view: TechnicalSnapshot, val market: Tp1Model.Market)
 
 /** Either a pick or the reason the stock was left out. */
 data class ReadyBuild(val pick: ReadyPick? = null, val reason: String? = null, val tech: TechScore? = null)
@@ -63,6 +74,10 @@ data class ReadyBuild(val pick: ReadyPick? = null, val reason: String? = null, v
  *   recent positive or negative news are excluded; listed and measured separately.
  * - At most five per list; the list is never padded. The overall score (0–100) is information only:
  *   Python's 5-year test found it did not predict TP1, so it never changes selection or order.
+ * - 0.6.0 (user-approved, ASAMA6_RAPOR.md): "destekten tepki" plans are no longer offered (worst scenario in
+ *   both test periods: −0.40 R over the last 12 months, −0.03 R over four years). When the tp1_v1 model can
+ *   be computed, the plan with the highest TP1 probability is chosen and lists are ordered by it; otherwise
+ *   the previous risk/getiri ordering is used.
  * Not investment advice; no orders are sent.
  */
 object ReadyOpportunities {
@@ -79,6 +94,8 @@ object ReadyOpportunities {
     private const val MAX_STOP_PCT = 15.0
     private const val BREAKOUT_STOP_ATR = 1.0
     private const val DAILY_PROGRESS = 0.5
+    /** Support-bounce plans lost money in Python's 5-year test; kept in code, switched off (0.6.0). */
+    const val OFFER_SUPPORT_BOUNCE = false
     /** Floating-point slack so an exact 1:2 plan is not rejected as 1.9999999. */
     private const val RR_EPS = 1e-9
 
@@ -163,8 +180,26 @@ object ReadyOpportunities {
             }
             candidate?.let { out += it }
         }
+        if (!OFFER_SUPPORT_BOUNCE) out.removeAll { it.type == "destek_teyitli" }
         if (planStop != null) make(t, "mevcut_fiyat", close, planStop, "son fiyattan alım planı")?.let { out += it }
         return out
+    }
+
+    private fun estimateFor(t: TechnicalSnapshot, c: ReadyCandidate, model: ModelContext?): Tp1Model.Estimate? {
+        model ?: return null
+        val view = model.view
+        if (view.atr14 == null || view.asOf != t.asOf) return null
+        return Tp1Model.estimate(Tp1Model.features(view, c.type, c.entry, c.stopLoss, c.takeProfit1, techScore(view).score, model.market))
+    }
+
+    /** Highest TP1 probability when the model is available, else the previous rule (best risk/getiri). */
+    private fun choose(t: TechnicalSnapshot, candidates: List<ReadyCandidate>, model: ModelContext?): Pair<ReadyCandidate, Tp1Model.Estimate?>? {
+        if (candidates.isEmpty()) return null
+        val scored = candidates.map { it to estimateFor(t, it, model) }
+        if (scored.all { it.second != null }) return scored.maxWith(compareBy<Pair<ReadyCandidate, Tp1Model.Estimate?>> { it.second!!.probability }
+            .thenBy { -TYPE_NAMES.keys.indexOf(it.first.type) })
+        val b = best(candidates)!!
+        return b to estimateFor(t, b, model)
     }
 
     private fun best(candidates: List<ReadyCandidate>): ReadyCandidate? {
@@ -186,7 +221,7 @@ object ReadyOpportunities {
 
     private fun pick(
         t: TechnicalSnapshot, best: ReadyCandidate, source: String, ts: TechScore, newsScore: Double?,
-        risk: String, risks: List<String>, reason: String, newsAnalysisId: String?
+        risk: String, risks: List<String>, reason: String, newsAnalysisId: String?, estimate: Tp1Model.Estimate?
     ): ReadyPick {
         val atr = t.atr14!!
         val entry = best.entry
@@ -201,7 +236,9 @@ object ReadyOpportunities {
             maxEntry = maxEntry, stopLoss = best.stopLoss, takeProfit1 = best.takeProfit1, takeProfit2 = best.takeProfit2,
             riskReward1 = best.riskReward1, horizonLow = low1, horizonHigh = max(high2, low1),
             techScore = ts.score, newsScore = newsScore, riskLevel = risk, risks = risks, reason = reason,
-            overallScore = overallScore(newsScore, ts.score, best.riskReward1, risk, source), newsAnalysisId = newsAnalysisId
+            overallScore = overallScore(newsScore, ts.score, best.riskReward1, risk, source), newsAnalysisId = newsAnalysisId,
+            tp1Probability = estimate?.probability, tp1Band = estimate?.band, similarCount = estimate?.similarCount,
+            similarRate = estimate?.similarRate
         )
     }
 
@@ -210,24 +247,24 @@ object ReadyOpportunities {
             ", trend ${t.trend.lowercase(java.util.Locale.forLanguageTag("tr"))}"
 
     /** Technical-only opportunity for a stock WITHOUT supporting news (stricter rules). */
-    fun buildTech(t: TechnicalSnapshot, bars: List<DailyBar>): ReadyBuild {
+    fun buildTech(t: TechnicalSnapshot, bars: List<DailyBar>, model: ModelContext? = null): ReadyBuild {
         TradePlanEngine.dataGuard(t)?.let { return ReadyBuild(reason = it) }
         if (!t.trend.startsWith("Yükseliş"))
             return ReadyBuild(reason = "trend ${t.trend.lowercase()} (yalnız teknikte yükseliş trendi aranır)")
         val ts = techScore(t)
         if (ts.score < MIN_TECH_ONLY) return ReadyBuild(reason = "teknik skor ${ts.score}/10 (yalnız teknikte en az $MIN_TECH_ONLY)", tech = ts)
         val usable = candidates(t, bars, TradePlanEngine.scenarios(t)).filter { it.riskReward1 >= MIN_RR - RR_EPS }
-        val chosen = best(usable) ?: return ReadyBuild(reason = "koşulu bugün sağlanmış, risk/getirisi en az 1:2 olan plan yok", tech = ts)
+        val (chosen, estimate) = choose(t, usable, model) ?: return ReadyBuild(reason = "koşulu bugün sağlanmış, risk/getirisi en az 1:2 olan plan yok", tech = ts)
         val risks = TradePlanEngine.baseRisks(t, TradeNewsContext())
         val risk = TradePlanEngine.riskLevelOf(risks)
         if (risk == "yüksek") return ReadyBuild(reason = "risk seviyesi yüksek (" + risks.take(3).joinToString("; ") { it.take(60) } + ")", tech = ts)
         val reason = "Haber yok — yalnız teknik görünüm. ${techText(ts, t)}. Neden şimdi: ${chosen.how}. " +
             "Risk/getiri 1:%.1f. Haber desteği olmadığı için temkinli olun.".format(chosen.riskReward1)
-        return ReadyBuild(pick(t, chosen, SOURCE_TECH, ts, null, risk, risks, reason, null), tech = ts)
+        return ReadyBuild(pick(t, chosen, SOURCE_TECH, ts, null, risk, risks, reason, null, estimate), tech = ts)
     }
 
     /** Opportunity for a stock with fresh positive news. */
-    fun buildNews(t: TechnicalSnapshot, bars: List<DailyBar>, news: NewsAnalysisEntity): ReadyBuild {
+    fun buildNews(t: TechnicalSnapshot, bars: List<DailyBar>, news: NewsAnalysisEntity, model: ModelContext? = null): ReadyBuild {
         if (news.direction <= 0 || news.score < MIN_NEWS_SCORE)
             return ReadyBuild(reason = "haber skoru %.2f (en az 1,50)".format(news.score))
         val plan = TradePlanEngine.create(t, TradeNewsContext(score = news.score, direction = news.direction,
@@ -235,7 +272,7 @@ object ReadyOpportunities {
         if (!plan.available) return ReadyBuild(reason = (plan.reason ?: "plan oluşturulamadı").take(140))
         val ts = techScore(t)
         val usable = candidates(t, bars, plan.scenarios, plan.stopLoss).filter { it.riskReward1 >= MIN_RR - RR_EPS }
-        val chosen = best(usable) ?: return ReadyBuild(
+        val (chosen, estimate) = choose(t, usable, model) ?: return ReadyBuild(
             reason = "koşulu bugün sağlanmış, risk/getirisi en az 1:2 olan plan yok (bekleyen senaryo olabilir)", tech = ts)
         val common = plan.risks.filterNot { it.startsWith("Risk/getiri") }
         val risk = TradePlanEngine.riskLevelOf(common)
@@ -246,17 +283,20 @@ object ReadyOpportunities {
         if (first.length > 220) first = first.take(217).substringBeforeLast(' ') + "…"
         val reason = "Haber: $first (haber skoru %.2f). ${techText(ts, t)}. Neden şimdi: ${chosen.how}. Risk/getiri 1:%.1f."
             .format(news.score, chosen.riskReward1)
-        return ReadyBuild(pick(t, chosen, SOURCE_NEWS, ts, news.score, risk, plan.risks, reason, news.id), tech = ts)
+        return ReadyBuild(pick(t, chosen, SOURCE_NEWS, ts, news.score, risk, plan.risks, reason, news.id, estimate), tech = ts)
     }
 
+    /** Model probability first (the only ordering that showed value in Python's test), then the previous rule. */
     fun rankNews(picks: List<ReadyPick>): List<ReadyPick> = picks.sortedWith(
-        compareBy<ReadyPick> { RISK_ORDER[it.riskLevel] ?: 2 }
+        compareByDescending<ReadyPick> { it.tp1Probability ?: -1.0 }
+            .thenBy { RISK_ORDER[it.riskLevel] ?: 2 }
             .thenByDescending { it.techScore + 2.0 * min(it.newsScore ?: 0.0, 5.0) + min(it.riskReward1, 4.0) }
             .thenBy { it.ticker }
     ).take(MAX_PICKS)
 
     fun rankTech(picks: List<ReadyPick>): List<ReadyPick> = picks.sortedWith(
-        compareBy<ReadyPick> { RISK_ORDER[it.riskLevel] ?: 2 }
+        compareByDescending<ReadyPick> { it.tp1Probability ?: -1.0 }
+            .thenBy { RISK_ORDER[it.riskLevel] ?: 2 }
             .thenByDescending { it.techScore + min(it.riskReward1, 4.0) }
             .thenBy { it.ticker }
     ).take(MAX_PICKS)

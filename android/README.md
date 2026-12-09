@@ -33,7 +33,9 @@ To install the CI build: download the artifact from the workflow run, unzip, the
 | `NewsFeedClient.kt`, `KapDisclosureClient.kt`, `TickerMatcher.kt` | RSS/KAP ingestion and ticker matching |
 | `KeywordNewsAnalyzer.kt`, `TickerNewsCheck.kt` | Free keyword news analysis, per-stock news check, news tone + advice |
 | `AppSettings.kt` | Preferences (automatic scans on/off) |
-| `HalleyDatabase.kt` | Room schema v15, migrations, append-only triggers |
+| `Tp1Model.kt`, `Tp1ModelData.kt` | Python tp1_v1 "TP1 before stop" model (generated data), used to choose and order ready picks |
+| `PickOutcome.kt` | What happened to each ready pick (entry, TP1/TP2/stop/timeout, R) and the 90-day summary |
+| `HalleyDatabase.kt` | Room schema v16, migrations, append-only triggers |
 | `HalleyViewModel.kt`, `Screens*.kt`, `UiComponents.kt`, `MainActivity.kt` | Compose UI |
 
 ## Python parity fixtures
@@ -44,6 +46,13 @@ against them. Regenerate after changing either implementation:
 
 ```bash
 python android/tools/generate_python_parity_fixtures.py
+```
+
+`tools/export_tp1_model.py` regenerates `Tp1ModelData.kt` from `bist_haber/modeller/tp1_v1.json` and writes the
+fixtures used in `Tp1ModelTest` (predictions from `bist_haber/tp1_model.py`):
+
+```bash
+python -X utf8 android/tools/export_tp1_model.py . android/app/src/main/java/com/halley/mobile/Tp1ModelData.kt fixtures.json
 ```
 
 ## Safety rules

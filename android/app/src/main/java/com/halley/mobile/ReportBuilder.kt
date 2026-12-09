@@ -29,6 +29,9 @@ object ReportBuilder {
             "risk/getiri 1:${n(pick.riskReward1, 1)} · vade ${pick.horizonLow}–${pick.horizonHigh} işlem günü")
         appendLine("Neden: ${pick.reason}")
         appendLine("Teknik puan ${pick.techScore}/10 · risk seviyesi ${pick.riskLevel}" + (pick.risks.takeIf { it.isNotBlank() }?.let { " · riskler: ${it.replace("\n", "; ")}" } ?: ""))
+        Tp1Model.describe(pick.tp1Band, pick.similarCount, pick.similarRate)?.let {
+            appendLine("$it (Halley'in geçmiş fiyat verisiyle eğitilmiş modeli; 4 yıllık testte ayırt etme gücü zayıf ama gerçek, yüzdeler biraz iyimser)")
+        }
         appendCommon(analysis, news, regime)
         appendPrompt(pick.ticker, company, "Halley bu hisse için \"HAZIR FIRSAT ($kind)\" dedi ve yukarıdaki planı önerdi.",
             "AL (plana göre) / BEKLE / ALMA")

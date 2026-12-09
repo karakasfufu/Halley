@@ -124,6 +124,29 @@ class ReadyOpportunitiesTest {
     }
 
     @Test
+    fun modelEstimateIsAttachedAndRankingFollowsIt() {
+        val series = bars(breakout = true)
+        val t = analysis(series)
+        val result = ReadyOpportunities.buildNews(t, series, news(4.0), ModelContext(t, Tp1Model.Market(1.0, 3.0)))
+        val pick = result.pick
+        assertNotNull(result.reason, pick)
+        assertNotNull(pick!!.tp1Probability)
+        assertEquals(Tp1Model.band(pick.tp1Probability!!), pick.tp1Band)
+        val ranked = ReadyOpportunities.rankNews(listOf(pick.copy(ticker = "LOW", tp1Probability = 0.2, riskLevel = "düşük"),
+            pick.copy(ticker = "HIGH", tp1Probability = 0.4, riskLevel = "orta"), pick.copy(ticker = "NONE", tp1Probability = null)))
+        assertEquals(listOf("HIGH", "LOW", "NONE"), ranked.map { it.ticker })
+    }
+
+    @Test
+    fun supportBouncePlansAreNotOffered() {
+        val series = bars()
+        val t = analysis(series)
+        val p = t.lastPrice
+        val bounce = EntryScenario("destek", "Destek", "Limit emir", p, p * 0.95, p * 1.15, p * 1.25, 3.0, 5.0, "iyi", 5, "", "", emptyList())
+        assertTrue(ReadyOpportunities.candidates(t, series, listOf(bounce)).none { it.type == "destek_teyitli" })
+    }
+
+    @Test
     fun rankingPutsLowerRiskFirstAndKeepsAtMostFive() {
         val template = ReadyPick("X", "teknik", "kirilim_teyitli", "Kırılım", "2026-11-25", 10.0, 10.0, 9.8, 10.2, 9.0,
             12.0, 13.0, 2.0, 1, 2, 7, null, "orta", emptyList(), "", 50)

@@ -100,20 +100,22 @@ fun OpportunitiesScreen(vm: HalleyViewModel) {
     val checks by vm.newsChecks.collectAsState()
     val autoScan by vm.autoScan.collectAsState()
     val online by vm.online.collectAsState()
+    val track by vm.trackRecord.collectAsState()
     val session = MarketDataGuard.latestSettledSession(System.currentTimeMillis()).toString()
     val day = picks.firstOrNull()?.signalDay
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = listPadding, verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (!online) item { ErrorBanner("Çevrimdışısın. Kayıtlı veriler gösteriliyor.") }
         item { ScanStatusCard(run, autoScan, vm::startScan, vm::cancelScan) }
+        item { TrackRecordCard(track) }
         item {
             SectionTitle("Hazır fırsatlar")
             if (picks.isEmpty()) {
                 HalleyCard {
                     Text(if (run?.finishedAtMillis != null) "Son taramada koşulu sağlayan hisse çıkmadı" else "Tarama bitince hesaplanır",
                         color = HalleyColors.TextPrimary, fontWeight = FontWeight.SemiBold)
-                    NoticeText("Burada yalnız kapanışta koşulu zaten sağlanmış planlar listelenir: kırılım gerçekleşmiş, geri çekilme bölgesinde " +
-                        "ya da destekten tepki başlamış, risk/getirisi en az 1:2. Uygun hisse yoksa liste zorla doldurulmaz. Her yeni fırsat ayrı bildirim olarak gelir.")
+                    NoticeText("Burada yalnız kapanışta koşulu zaten sağlanmış planlar listelenir: kırılım gerçekleşmiş ya da " +
+                        "geri çekilme bölgesinde, risk/getirisi en az 1:2. Sıralama, geçmiş veriyle eğitilmiş TP1 olasılığı modeline göredir. Uygun hisse yoksa liste zorla doldurulmaz. Her yeni fırsat ayrı bildirim olarak gelir.")
                 }
             } else {
                 val old = day != null && day < session
@@ -146,6 +148,9 @@ fun ReadyPickCard(pick: ReadyPickEntity, newsCheck: NewsCheckState?, onCheckNews
         Text("${pick.scenarioName} · risk ${pick.riskLevel} · teknik ${pick.techScore}/10",
             color = when (pick.riskLevel) { "düşük" -> HalleyColors.Positive; "orta" -> HalleyColors.Warning; else -> HalleyColors.Negative },
             fontSize = 12.sp)
+        Tp1Model.describe(pick.tp1Band, pick.similarCount, pick.similarRate)?.let {
+            Text(it, color = bandColor(pick.tp1Band), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+        }
         KeyValue("Giriş (son kapanış)", fmt(pick.entry) + " TL")
         KeyValue("Azami giriş", fmt(pick.maxEntry) + " TL")
         KeyValue("Zarar durdur", fmt(pick.stopLoss) + " TL (" + fmtSigned((pick.stopLoss / pick.entry - 1) * 100, 1) + ")", HalleyColors.Negative)
@@ -156,6 +161,25 @@ fun ReadyPickCard(pick: ReadyPickEntity, newsCheck: NewsCheckState?, onCheckNews
         NoticeText("Açılış azami girişin üstündeyse alım önerilmez.")
         NewsCheckPanel(newsCheck, hasReadyPick = true, trend = null, onCheck = onCheckNews)
         CopyReportButton(onCopyReport)
+    }
+}
+
+fun bandColor(band: String?) = when (band) {
+    "yüksek" -> HalleyColors.Positive
+    "düşük" -> HalleyColors.Negative
+    else -> HalleyColors.Warning
+}
+
+/** How earlier picks actually turned out (bookkeeping from daily candles; nothing is traded). */
+@Composable
+fun TrackRecordCard(summary: PickOutcome.Summary?) {
+    summary ?: return
+    HalleyCard {
+        Text("Geçmiş önerilerin sonucu", color = HalleyColors.TextPrimary, fontWeight = FontWeight.SemiBold)
+        NoticeText(PickOutcome.describe(summary, HalleyViewModel.TRACK_DAYS), HalleyColors.TextSecondary)
+        NoticeText(if (summary.closed < PickOutcome.MIN_MEANINGFUL)
+            "${summary.closed} kapanmış öneri var; en az ${PickOutcome.MIN_MEANINGFUL} olmadan oranlar anlamlı değildir."
+        else "Ölçüm: giriş ertesi günün açılışı, TP1'de yarısı satılır ve stop girişe çekilir, en fazla 30 işlem günü; komisyon ve kayma dahil.")
     }
 }
 

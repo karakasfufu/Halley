@@ -185,7 +185,19 @@ data class ReadyPickEntity(
     val risks: String,
     val reason: String,
     val overallScore: Int,
-    val paperTradeId: String?
+    val paperTradeId: String?,
+    /** tp1_v1 model estimate at pick time (schema 16). */
+    val tp1Probability: Double? = null,
+    val tp1Band: String? = null,
+    val similarCount: Int? = null,
+    val similarRate: Double? = null,
+    /** Outcome tracking (see [PickOutcome]); null = not evaluated yet. */
+    val outcomeStatus: String? = null,
+    val outcomeResult: String? = null,
+    val tp1Hit: Boolean? = null,
+    val outcomeR: Double? = null,
+    val outcomeEntry: Double? = null,
+    val outcomeDay: String? = null
 )
 
 /** A KAP code Yahoo has no prices for (usually not traded on the exchange). */
@@ -280,6 +292,20 @@ abstract class ReadyPickDao {
 
     @Query("DELETE FROM ready_picks WHERE signalDay < :cutoff")
     abstract suspend fun deleteOlderThan(cutoff: String)
+
+    /** Picks whose outcome is still unknown, signalled before [beforeDay]. */
+    @Query("SELECT * FROM ready_picks WHERE signalDay < :beforeDay AND (outcomeStatus IS NULL OR outcomeStatus = 'acik')")
+    abstract suspend fun unresolved(beforeDay: String): List<ReadyPickEntity>
+
+    @Query("""UPDATE ready_picks SET outcomeStatus = :status, outcomeResult = :result, tp1Hit = :tp1Hit, outcomeR = :r,
+        outcomeEntry = :entry, outcomeDay = :day WHERE id = :id""")
+    abstract suspend fun setOutcome(id: String, status: String, result: String?, tp1Hit: Boolean, r: Double?, entry: Double?, day: String?)
+
+    @Query("SELECT * FROM ready_picks WHERE signalDay >= :sinceDay")
+    abstract fun observeSince(sinceDay: String): Flow<List<ReadyPickEntity>>
+
+    @Query("SELECT * FROM ready_picks WHERE signalDay >= :sinceDay")
+    abstract suspend fun since(sinceDay: String): List<ReadyPickEntity>
 }
 
 @Dao
@@ -475,7 +501,7 @@ interface TechnicalSnapshotDao {
 
 @Database(
     entities = [DailyPriceEntity::class, TechnicalSnapshotEntity::class, MarketRegimeEntity::class, TrackedTickerEntity::class, NewsItemEntity::class, NewsAnalysisEntity::class, ScanRunEntity::class, AppEventEntity::class, ReadyPickEntity::class, NoPriceTickerEntity::class, PortfolioTransactionEntity::class, NotificationLogEntity::class],
-    version = 15,
+    version = 16,
     exportSchema = false
 )
 abstract class HalleyDatabase : RoomDatabase() {
@@ -802,10 +828,19 @@ abstract class HalleyDatabase : RoomDatabase() {
             }
         }
 
+        /** 0.6.0: model estimate and outcome tracking on ready_picks. Existing rows keep their data (NULLs added). */
+        internal val MIGRATION_15_16 = object : Migration(15, 16) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                listOf("tp1Probability REAL", "tp1Band TEXT", "similarCount INTEGER", "similarRate REAL",
+                    "outcomeStatus TEXT", "outcomeResult TEXT", "tp1Hit INTEGER", "outcomeR REAL", "outcomeEntry REAL",
+                    "outcomeDay TEXT").forEach { db.execSQL("ALTER TABLE ready_picks ADD COLUMN $it") }
+            }
+        }
+
         val ALL_MIGRATIONS: Array<Migration> = arrayOf(
             MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6,
             MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13,
-            MIGRATION_13_14, MIGRATION_14_15
+            MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16
         )
 
         /**

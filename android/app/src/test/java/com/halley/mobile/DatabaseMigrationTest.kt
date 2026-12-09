@@ -73,7 +73,7 @@ class DatabaseMigrationTest {
             // New tables are usable after the chain.
             room.scanRunDao().save(ScanRunEntity("r1", "test", 1, 1, null, ScanRunStatus.RUNNING, 10, 0, 0, 0, 0, 0, 0, 0, null, 0, ""))
             assertNotNull(room.scanRunDao().latest())
-            assertEquals(15, room.openHelper.readableDatabase.version)
+            assertEquals(16, room.openHelper.readableDatabase.version)
         } finally {
             room.close()
         }
@@ -100,6 +100,18 @@ class DatabaseMigrationTest {
             room.portfolioDao().insert(PortfolioTransactionEntity(ticker = "ASELS", type = PortfolioCalc.BUY, quantity = 10.0, price = 150.0,
                 date = "2026-11-24", stopLoss = null, target = null, note = "", createdAtMillis = 1))
             assertEquals(1, room.portfolioDao().all().size)
+            // Schema 16: model estimate and outcome columns on ready_picks.
+            val pick = ReadyPickEntity("2026-11-20_teknik_ASELS", "r", 1, "2026-11-20", "ASELS", "", "teknik", "kirilim_teyitli", "Kırılım",
+                0, 100.0, 100.0, 99.0, 101.0, 95.0, 110.0, 120.0, 2.0, 1, 5, 7, null, "orta", "", "", 60, null,
+                tp1Probability = 0.31, tp1Band = "orta", similarCount = 120, similarRate = 0.3)
+            room.readyPickDao().insertAll(listOf(pick))
+            assertEquals(1, room.readyPickDao().unresolved("2026-11-24").size)
+            room.readyPickDao().setOutcome(pick.id, PickOutcome.CLOSED, "SL", false, -1.03, 100.5, "2026-11-23")
+            assertTrue(room.readyPickDao().unresolved("2026-11-24").isEmpty())
+            val stored = room.readyPickDao().since("2026-11-01").single()
+            assertEquals("orta", stored.tp1Band)
+            assertEquals(-1.03, stored.outcomeR!!, 1e-9)
+            assertEquals(false, stored.tp1Hit)
         } finally {
             room.close()
         }
@@ -125,6 +137,6 @@ class DatabaseMigrationTest {
             assertEquals(index + 1, start)
             assertEquals(start + 1, end)
         }
-        assertEquals(15, versions.last().second)
+        assertEquals(16, versions.last().second)
     }
 }

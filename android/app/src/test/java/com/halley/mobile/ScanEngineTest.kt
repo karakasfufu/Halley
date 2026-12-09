@@ -186,6 +186,9 @@ class ScanEngineTest {
         assertTrue(pick.stopLoss < pick.entry && pick.entry <= pick.maxEntry && pick.maxEntry < pick.takeProfit1)
         assertTrue(pick.riskReward1 >= 2.0 - 1e-9)
         assertNull(pick.paperTradeId)
+        // The tp1_v1 model estimate is stored with the pick (0.6.0).
+        assertNotNull(pick.tp1Band)
+        assertNotNull(pick.tp1Probability)
         // Re-running the same session replaces the list instead of duplicating picks.
         runToEnd(engine(FakePrices(mapOf("AAAA" to bars, "XU100" to benchmark)), FakeInputs(universe("AAAA"))))
         assertEquals(1, db.readyPickDao().forDay(sessionDay.toString()).size)

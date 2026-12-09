@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -55,6 +56,11 @@ class HalleyViewModel(application: Application) : AndroidViewModel(application) 
     private val db = HalleyDatabase.get(application)
     private val settings = AppSettings(application)
     private val sharing = SharingStarted.WhileSubscribed(5_000)
+
+    companion object {
+        /** Window of the "Geçmiş önerilerin sonucu" card. */
+        const val TRACK_DAYS = 90
+    }
     private val zone = ZoneId.of("Europe/Istanbul")
 
     val latestRun: StateFlow<ScanRunEntity?> = db.scanRunDao().observeLatest()
@@ -69,6 +75,10 @@ class HalleyViewModel(application: Application) : AndroidViewModel(application) 
         .catch { emit(emptyList()) }.stateIn(viewModelScope, sharing, emptyList())
     val readyPicks: StateFlow<List<ReadyPickEntity>> = db.readyPickDao().observeLatest()
         .catch { emit(emptyList()) }.stateIn(viewModelScope, sharing, emptyList())
+    val trackRecord: StateFlow<PickOutcome.Summary?> = db.readyPickDao()
+        .observeSince(LocalDate.now(ZoneId.of("Europe/Istanbul")).minusDays(TRACK_DAYS.toLong()).toString())
+        .map { PickOutcome.summarize(it) }
+        .catch { emit(null) }.stateIn(viewModelScope, sharing, null)
     val transactions: StateFlow<List<PortfolioTransactionEntity>> = db.portfolioDao().observeAll()
         .catch { emit(emptyList()) }.stateIn(viewModelScope, sharing, emptyList())
     val notifications: StateFlow<List<NotificationLogEntity>> = db.notificationLogDao().observeLatest(300)

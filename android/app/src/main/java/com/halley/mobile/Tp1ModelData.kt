@@ -1,0 +1,166 @@
+package com.halley.mobile
+
+// GENERATED from bist_haber/modeller/tp1_v1.json by android/tools/export_tp1_model.py; do not edit by hand.
+// Model tp1_v1 trained 2026-11-15 on 34579 closed plans (2022-11-09..2026-11-12).
+internal object Tp1ModelData {
+    const val VERSION = "tp1_v1"
+    val ATR_EDGES = doubleArrayOf(4.368981, 5.827752)
+    const val ATR_MEDIAN = 5.040131
+    const val OVERALL = 0.2927499349316059
+    val TYPE_RATE: Map<String, Double> = mapOf(
+        "destek_teyitli" to 0.25781917561248946,
+        "geri_cekilme" to 0.2552820393353296,
+        "kirilim_teyitli" to 0.3615938906721263
+    )
+    val RATE: Map<String, Double> = mapOf(
+        "destek_teyitli|Düş|a0|r0" to 0.31032672744538664,
+        "destek_teyitli|Düş|a0|r1" to 0.2837671210825799,
+        "destek_teyitli|Düş|a1|r0" to 0.2621976934554837,
+        "destek_teyitli|Düş|a1|r1" to 0.2837671210825799,
+        "destek_teyitli|Düş|a2|r0" to 0.16082988541526727,
+        "destek_teyitli|Düş|a2|r1" to 0.2527638976593034,
+        "destek_teyitli|Yat|a0|r0" to 0.28260669815389866,
+        "destek_teyitli|Yat|a0|r1" to 0.2660698419806264,
+        "destek_teyitli|Yat|a1|r0" to 0.33872669066354394,
+        "destek_teyitli|Yat|a1|r1" to 0.20791869001007215,
+        "destek_teyitli|Yat|a2|r0" to 0.2553146510670465,
+        "destek_teyitli|Yat|a2|r1" to 0.286364591935086,
+        "destek_teyitli|Yük|a0|r1" to 0.2481826463437412,
+        "destek_teyitli|Yük|a1|r1" to 0.2522374409622932,
+        "destek_teyitli|Yük|a2|r1" to 0.2880389313240062,
+        "geri_cekilme|Düş|a0|r1" to 0.28662003575939055,
+        "geri_cekilme|Yat|a0|r0" to 0.26397593806645975,
+        "geri_cekilme|Yat|a0|r1" to 0.304977696869548,
+        "geri_cekilme|Yat|a1|r0" to 0.18808446204523732,
+        "geri_cekilme|Yat|a1|r1" to 0.31354504767593255,
+        "geri_cekilme|Yat|a2|r0" to 0.2176079176163496,
+        "geri_cekilme|Yat|a2|r1" to 0.24245796883403523,
+        "geri_cekilme|Yük|a0|r0" to 0.19332567751273574,
+        "geri_cekilme|Yük|a0|r1" to 0.3250524622655903,
+        "geri_cekilme|Yük|a1|r0" to 0.23605183218659456,
+        "geri_cekilme|Yük|a1|r1" to 0.284457228598066,
+        "geri_cekilme|Yük|a2|r0" to 0.15559691124565386,
+        "geri_cekilme|Yük|a2|r1" to 0.21016561527779107,
+        "kirilim_teyitli|Düş|a0|r1" to 0.2906153983555945,
+        "kirilim_teyitli|Düş|a1|r0" to 0.37411165752169245,
+        "kirilim_teyitli|Düş|a1|r1" to 0.28499652879098086,
+        "kirilim_teyitli|Düş|a2|r0" to 0.34768643333858296,
+        "kirilim_teyitli|Düş|a2|r1" to 0.29969693333740766,
+        "kirilim_teyitli|Yat|a0|r1" to 0.32107932850398174,
+        "kirilim_teyitli|Yat|a0|r2" to 0.36194522814553143,
+        "kirilim_teyitli|Yat|a1|r1" to 0.31877100678235376,
+        "kirilim_teyitli|Yat|a1|r2" to 0.305367304185295,
+        "kirilim_teyitli|Yat|a2|r1" to 0.2767141383104949,
+        "kirilim_teyitli|Yat|a2|r2" to 0.2735322680162254,
+        "kirilim_teyitli|Yük|a0|r1" to 0.3155641548076609,
+        "kirilim_teyitli|Yük|a0|r2" to 0.4372887363689977,
+        "kirilim_teyitli|Yük|a1|r1" to 0.31656786895482014,
+        "kirilim_teyitli|Yük|a1|r2" to 0.40036082630582703,
+        "kirilim_teyitli|Yük|a2|r1" to 0.28153374561024636,
+        "kirilim_teyitli|Yük|a2|r2" to 0.34162280939296524
+    )
+    val COUNT: Map<String, Int> = mapOf(
+        "destek_teyitli|Düş|a0|r0" to 259,
+        "destek_teyitli|Düş|a0|r1" to 6,
+        "destek_teyitli|Düş|a1|r0" to 228,
+        "destek_teyitli|Düş|a1|r1" to 6,
+        "destek_teyitli|Düş|a2|r0" to 397,
+        "destek_teyitli|Düş|a2|r1" to 1,
+        "destek_teyitli|Yat|a0|r0" to 123,
+        "destek_teyitli|Yat|a0|r1" to 21,
+        "destek_teyitli|Yat|a1|r0" to 177,
+        "destek_teyitli|Yat|a1|r1" to 12,
+        "destek_teyitli|Yat|a2|r0" to 541,
+        "destek_teyitli|Yat|a2|r1" to 2,
+        "destek_teyitli|Yük|a0|r1" to 10,
+        "destek_teyitli|Yük|a1|r1" to 13,
+        "destek_teyitli|Yük|a2|r1" to 26,
+        "geri_cekilme|Düş|a0|r1" to 5,
+        "geri_cekilme|Yat|a0|r0" to 112,
+        "geri_cekilme|Yat|a0|r1" to 887,
+        "geri_cekilme|Yat|a1|r0" to 188,
+        "geri_cekilme|Yat|a1|r1" to 1040,
+        "geri_cekilme|Yat|a2|r0" to 266,
+        "geri_cekilme|Yat|a2|r1" to 1042,
+        "geri_cekilme|Yük|a0|r0" to 285,
+        "geri_cekilme|Yük|a0|r1" to 3078,
+        "geri_cekilme|Yük|a1|r0" to 415,
+        "geri_cekilme|Yük|a1|r1" to 5138,
+        "geri_cekilme|Yük|a2|r0" to 694,
+        "geri_cekilme|Yük|a2|r1" to 7462,
+        "kirilim_teyitli|Düş|a0|r1" to 112,
+        "kirilim_teyitli|Düş|a1|r0" to 1,
+        "kirilim_teyitli|Düş|a1|r1" to 38,
+        "kirilim_teyitli|Düş|a2|r0" to 2,
+        "kirilim_teyitli|Düş|a2|r1" to 17,
+        "kirilim_teyitli|Yat|a0|r1" to 1358,
+        "kirilim_teyitli|Yat|a0|r2" to 978,
+        "kirilim_teyitli|Yat|a1|r1" to 471,
+        "kirilim_teyitli|Yat|a1|r2" to 412,
+        "kirilim_teyitli|Yat|a2|r1" to 84,
+        "kirilim_teyitli|Yat|a2|r2" to 49,
+        "kirilim_teyitli|Yük|a0|r1" to 1465,
+        "kirilim_teyitli|Yük|a0|r2" to 2827,
+        "kirilim_teyitli|Yük|a1|r1" to 999,
+        "kirilim_teyitli|Yük|a1|r2" to 2388,
+        "kirilim_teyitli|Yük|a2|r1" to 341,
+        "kirilim_teyitli|Yük|a2|r2" to 603
+    )
+    val RAW: Map<String, Double> = mapOf(
+        "destek_teyitli|Düş|a0|r0" to 0.3205,
+        "destek_teyitli|Düş|a0|r1" to 0.5,
+        "destek_teyitli|Düş|a1|r0" to 0.2632,
+        "destek_teyitli|Düş|a1|r1" to 0.5,
+        "destek_teyitli|Düş|a2|r0" to 0.1486,
+        "destek_teyitli|Düş|a2|r1" to 0.0,
+        "destek_teyitli|Yat|a0|r0" to 0.2927,
+        "destek_teyitli|Yat|a0|r1" to 0.2857,
+        "destek_teyitli|Yat|a1|r0" to 0.3616,
+        "destek_teyitli|Yat|a1|r1" to 0.0,
+        "destek_teyitli|Yat|a2|r0" to 0.2551,
+        "destek_teyitli|Yat|a2|r1" to 1.0,
+        "destek_teyitli|Yük|a0|r1" to 0.2,
+        "destek_teyitli|Yük|a1|r1" to 0.2308,
+        "destek_teyitli|Yük|a2|r1" to 0.3462,
+        "geri_cekilme|Düş|a0|r1" to 0.6,
+        "geri_cekilme|Yat|a0|r0" to 0.2679,
+        "geri_cekilme|Yat|a0|r1" to 0.3078,
+        "geri_cekilme|Yat|a1|r0" to 0.1702,
+        "geri_cekilme|Yat|a1|r1" to 0.3163,
+        "geri_cekilme|Yat|a2|r0" to 0.2105,
+        "geri_cekilme|Yat|a2|r1" to 0.2418,
+        "geri_cekilme|Yük|a0|r0" to 0.1825,
+        "geri_cekilme|Yük|a0|r1" to 0.3262,
+        "geri_cekilme|Yük|a1|r0" to 0.2337,
+        "geri_cekilme|Yük|a1|r1" to 0.2847,
+        "geri_cekilme|Yük|a2|r0" to 0.1484,
+        "geri_cekilme|Yük|a2|r1" to 0.2099,
+        "kirilim_teyitli|Düş|a0|r1" to 0.2589,
+        "kirilim_teyitli|Düş|a1|r0" to 1.0,
+        "kirilim_teyitli|Düş|a1|r1" to 0.1842,
+        "kirilim_teyitli|Düş|a2|r0" to 0.0,
+        "kirilim_teyitli|Düş|a2|r1" to 0.1176,
+        "kirilim_teyitli|Yat|a0|r1" to 0.3196,
+        "kirilim_teyitli|Yat|a0|r2" to 0.362,
+        "kirilim_teyitli|Yat|a1|r1" to 0.3142,
+        "kirilim_teyitli|Yat|a1|r2" to 0.2985,
+        "kirilim_teyitli|Yat|a2|r1" to 0.2262,
+        "kirilim_teyitli|Yat|a2|r2" to 0.1837,
+        "kirilim_teyitli|Yük|a0|r1" to 0.314,
+        "kirilim_teyitli|Yük|a0|r2" to 0.4386,
+        "kirilim_teyitli|Yük|a1|r1" to 0.3143,
+        "kirilim_teyitli|Yük|a1|r2" to 0.4012,
+        "kirilim_teyitli|Yük|a2|r1" to 0.2698,
+        "kirilim_teyitli|Yük|a2|r2" to 0.34
+    )
+    const val INTERCEPT = -0.9166951217510261
+    val INPUTS = listOf("tur_kirilim_teyitli", "tur_destek_teyitli", "x_trend", "x_perf20", "rsi", "skor", "tp1_atr", "stop_atr", "rs20", "perf20")
+    val WEIGHT = doubleArrayOf(0.06063239133607117, 0.013699812795987783, -0.14664359099868862, 0.23030456187389092, 0.18632105071523675, -0.05789097259444541, -0.29119323779873796, 0.09017333490065141, -0.02943490605125067, 0.04292519672721017)
+    val MEDIAN = doubleArrayOf(0.0, 0.0, 1.0, 3.36811, 51.469329, 7.0, 3.327933, 1.368533, 1.7585385, 5.807617)
+    val LOW = doubleArrayOf(0.0, 0.0, -1.0, -11.898968, 22.51630264, 0.0, 1.80135118, 0.71562372, -34.623744179999996, -35.92654276)
+    val HIGH = doubleArrayOf(1.0, 1.0, 1.0, 23.729588, 89.56687402000003, 10.0, 8.608246260000005, 2.7775934000000007, 71.56959612000004, 80.10466048000002)
+    val MEAN = doubleArrayOf(0.35122473177361985, 0.05269093958761098, 0.6945255791087076, 4.402934589808844, 56.33010620600248, 6.533850024581393, 3.5737169244986844, 1.348074209708783, 4.297160548215392, 8.72444745021892)
+    val SD = doubleArrayOf(0.4773599370228964, 0.22341899652775202, 0.5441434834737038, 8.155692828679483, 13.939625456524734, 1.903942354049094, 1.2468241055487987, 0.40290148667456643, 17.689528565156472, 19.27085730732735)
+    const val BAND_LOW = 0.22893255917026697
+    const val BAND_HIGH = 0.34016629782517366
+}

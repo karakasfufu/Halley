@@ -89,7 +89,8 @@ class ScanAftermath(private val db: HalleyDatabase, private val center: Notifica
         for (pick in db.readyPickDao().forDay(session).sortedWith(compareBy({ it.source }, { it.rank }))) {
             val kind = if (pick.source == ReadyOpportunities.SOURCE_TECH) "Teknik" else "Haberli"
             val body = "${pick.scenarioName} · giriş ${f(pick.entry)} · azami ${f(pick.maxEntry)} · stop ${f(pick.stopLoss)} · " +
-                "hedef ${f(pick.takeProfit1)} / ${f(pick.takeProfit2)} · R/G 1:${f1(pick.riskReward1)} · ${pick.horizonLow}–${pick.horizonHigh} gün. " +
+                "hedef ${f(pick.takeProfit1)} / ${f(pick.takeProfit2)} · R/G 1:${f1(pick.riskReward1)} · ${pick.horizonLow}–${pick.horizonHigh} gün" +
+                (pick.tp1Band?.let { " · TP1 olasılığı $it" } ?: "") + ". " +
                 "Bilgi amaçlıdır, emir değildir."
             if (center.post("firsat_${pick.signalDay}_${pick.source}_${pick.ticker}", NotificationCenter.KIND_PICK, pick.ticker,
                     "Hazır fırsat: ${pick.ticker} ($kind)", body, nowMillis)) newPicks++

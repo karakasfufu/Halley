@@ -1,7 +1,7 @@
 # Halley Android Native Port Plan
 
 Status: **debug beta — unit tests and debug APK build verified in CI; not yet exercised on a physical device.**
-Target branch: `android-native-port` · Repository: `karakasfufu/Halley` · App version `0.5.1-beta` (versionCode 6)
+Target branch: `android-native-port` · Repository: `karakasfufu/Halley` · App version `0.6.0-beta` (versionCode 7)
 
 > The Android port is a native Kotlin/Jetpack Compose application. The Python `regime.py` classifier is deterministic
 > trend/volatility/breadth logic, not an HMM; the Android implementation follows that deterministic design.
@@ -12,8 +12,10 @@ Target branch: `android-native-port` · Repository: `karakasfufu/Halley` · App 
 |---|---|---|
 | Unit tests (`gradle -p android testDebugUnitTest`) | GitHub Actions `Android CI` — see "CI record" below | n/a |
 | Debug APK (`gradle -p android assembleDebug`) | Built and uploaded as artifact `halley-android-debug-apk` | installed on the user's phone; scan + notification seen (see Known issues) |
-| Room migrations 1→15 and 10→15 with data | Robolectric `DatabaseMigrationTest` (Room schema validation runs after migration) | not yet |
+| Room migrations 1→16 and 10→16 with data | Robolectric `DatabaseMigrationTest` (Room schema validation runs after migration) | not yet |
 | Portfolio, advice, scan slots, notifications | `PortfolioTest`, `ScanSlotsTest`, `ScanAftermathTest` (one notification per pick, de-duplicated across scans), `DatabaseMigrationTest` (history de-duplication) | **not verified** |
+| TP1 model (tp1_v1) parity with Python | `Tp1ModelTest`: 12 feature sets and a BIST 100 series computed by `bist_haber/tp1_model.py` (1e-12 tolerance) | n/a |
+| Pick outcome tracking | `PickOutcomeTest` (entry at next open, no-entry, entry-day stop, TP1 half + break-even, TP2 gap, 30-session timeout, R after costs), `DatabaseMigrationTest` | **not verified** |
 | Indicator parity with Python | `PythonParityTest`: 3 fixtures generated from `bist_haber/technical.py` (40+ fields each, 1e-6 tolerance) | n/a |
 | Scan engine | Robolectric `ScanEngineTest`: coverage, partial runs, stale data, old news, ready picks, rate-limit pause/resume, cache reuse, universe fallback | not yet |
 | UI flows | Compiled; state handling reviewed in code. **No instrumented/UI test and no device run yet.** | not yet |
@@ -50,11 +52,19 @@ Target branch: `android-native-port` · Repository: `karakasfufu/Halley` · App 
 - Not validated: the lexicon and thresholds are hand-built and unit-tested on example sentences only; their predictive value on real BIST news is unknown.
 
 ### Hazır fırsatlar (port of Python `ready.py`)
-- At the end of every scan the latest settled session is searched for plans whose condition is **already met at the close**: confirmed breakout above the 20-day high, price already in the EMA20 pullback zone, support bounce already started, or (news plans) buy at price.
+- At the end of every scan the latest settled session is searched for plans whose condition is **already met at the close**: confirmed breakout above the 20-day high, price already in the EMA20 pullback zone, or (news plans) buy at price. "Support bounce" plans are no longer offered since 0.6.0 (see below).
 - **Haberli**: fresh positive news (score ≥ 1.5), technical score ≥ 5/10. **Yalnız teknik**: no recent news, uptrend, technical score ≥ 7/10. Both: TP1 risk/reward ≥ 1:2, stop ≤ 15%, risk level not high, data/liquidity gates. At most 5 each; never padded.
 - Maximum entry (≤ entry + 0.3 ATR, TP1 R/R still ≥ 1:1.5), entry band, horizon estimate, reasons; overall score 0–100 shown as information only (Python's 5-year test: no TP1 predictive power).
 - Each pick is stored (`ready_picks`), shown on the Fırsatlar page and sent as its own notification (once per pick).
 - Ported from Python `prices.py`: KAP codes with no Yahoo price at all (usually not traded) are remembered and retried weekly; they no longer count as failures, and coverage is measured on the tradable universe.
+
+### Strengthened technical selection (0.6.0, user-approved; evidence: `ASAMA6_RAPOR.md`)
+- Python's walk-forward test on 34,579 closed plans (632 stocks, 2022–2026, costs included): the rules alone were break-even over the last 12 months (−0.03 R); the technical score (AUC 0.53) and the overall score (0.49) did not separate winners; breakout was the best scenario (+0.09 R last 12 months), support bounce the worst (−0.40 R).
+- **tp1_v1 model ported** (`Tp1Model.kt`, data generated into `Tp1ModelData.kt` by `android/tools/export_tp1_model.py`): similar-situations table + 10-input logistic regression, price data only, inputs computed on a 250-session window as in training. In Python's test its top fifth returned +0.17 R vs −0.08 R for the rest (last 12 months); weak discrimination (AUC ≈ 0.61) and percentages 2–6 points high, so only the band (düşük/orta/yüksek) and the "similar past plans" rate are shown.
+- Use: among a stock's eligible plans the one with the highest TP1 probability is chosen; both lists are ordered by it (falls back to the previous order when the model cannot be computed). Thresholds and gates are unchanged.
+- **Support bounce switched off** (`ReadyOpportunities.OFFER_SUPPORT_BOUNCE = false`).
+- **Outcome tracking** (`PickOutcome.kt`, port of Python `ready.evaluate_all` + `journal.evaluate`): after each scan, open picks are evaluated from cached daily candles — entry at the next open (none if above the maximum entry), only the stop counts on the entry day, half at TP1 with the stop moved to entry, TP2, stop, 30 sessions; R after 0.3% costs. The Fırsatlar page shows the last 90 days (TP1 rate, average R, per-band TP1 rate) and warns below 30 closed picks. Bookkeeping only; nothing is traded.
+- Not validated on Android: live picks have not accumulated yet; the model's value on new data is only known as they close.
 
 ### Automatic scans and notifications (0.5.0)
 - Opening the app never starts a scan (earlier versions re-queued an "initial scan" on every start). Three automatic scans per trading day: 09:40 before the open, 13:30 midday, 18:40 after the 18:20 settlement; half days 09:40 and 13:20; none on weekends/holidays. Each slot is a unique WorkManager item (`halley_slot_<date>_<slot>`, KEEP); the next two are always queued.
@@ -83,7 +93,7 @@ Target branch: `android-native-port` · Repository: `karakasfufu/Halley` · App 
 
 ## Known issues and not yet verified on a device
 
-- **0.5.0 has not run on a device yet.** Scan timing, notifications, portfolio entry, migration from the installed 0.4/0.3 build and layout on Samsung S24 Ultra must be checked manually.
+- **0.5.0–0.6.0 have not run on a device yet.** Scan timing, notifications, portfolio entry, migration from the installed 0.4/0.3 build and layout on Samsung S24 Ultra must be checked manually.
 - WorkManager timing after app close, reboot, battery saver and force-stop is OS-controlled and unverified. Force-stop cancels scheduled work until the app is opened again.
 - Yahoo's chart endpoint is unofficial; throttling, schema changes or regional blocking can stop scans. KAP endpoints may change without notice.
 - Religious-holiday closures for 2027 are not encoded (neither in Python); a warning is shown for dates after 2026.
